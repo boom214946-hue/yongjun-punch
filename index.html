@@ -94,10 +94,6 @@ details summary{cursor:pointer; color:var(--muted); font-size:.9375rem}
 .mk-count{font-size:1.125rem; font-weight:700}
 .mk-count.over{color:var(--err)}
 .rule-note{margin:0; padding:10px 12px; border-radius:8px; background:var(--bg); font-size:.9rem; line-height:1.6}
-.proxy-emps{display:flex; flex-wrap:wrap; gap:8px}
-.proxy-emps label{display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border:1px solid var(--line);
-  border-radius:999px; font-size:.95rem; color:var(--ink); margin:0}
-.proxy-emps input{width:auto}
 #rulesBox{position:fixed; inset:0; z-index:999; background:rgba(0,0,0,.45); padding:24px 16px; overflow-y:auto}
 #rulesBox .sheet{max-width:560px; margin:0 auto; background:var(--card); color:var(--ink); border-radius:14px;
   padding:20px 18px; line-height:1.75; font-size:.98rem}
@@ -171,6 +167,45 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
 .voided{opacity:.55}
 .voided .topic{text-decoration:line-through}
 .vis-row{display:flex; flex-direction:column; gap:6px}
+/* v16：申請按鈕群組、可收合區塊、員工紀錄頁 */
+.apply-grp{display:flex; gap:8px; padding:10px; border-radius:12px; background:rgba(31,78,121,.12); border:1px solid rgba(31,78,121,.35)}
+.apply-grp button{flex:1; min-width:0; padding:14px 4px; font-size:1rem; background:var(--card); color:var(--in); border:1px solid rgba(31,78,121,.45)}
+.tool-grp{display:flex; gap:8px}
+.tool-grp button{flex:1; min-width:0}
+.fold > h2{cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; user-select:none}
+.fold > h2::after{content:'收起 ▲'; font-size:.8125rem; font-weight:400; color:var(--muted); white-space:nowrap}
+.fold.closed > h2::after{content:'展開 ▼'}
+.fold.closed > :not(h2){display:none !important}
+.rv-list:empty{display:none}
+.rv-list + .rv-list:not(:empty){border-top:1px solid var(--line)}
+.fold .cnt{font-weight:400; color:var(--muted); font-size:.9375rem; margin-left:4px}
+.stat-nav{display:grid; grid-template-columns:auto 1fr auto; gap:8px; align-items:center; text-align:center}
+.stat{width:100%; border-collapse:collapse; font-size:.9375rem; font-variant-numeric:tabular-nums}
+.stat th,.stat td{padding:9px 4px; border-bottom:1px solid var(--line); text-align:center}
+.stat th{color:var(--muted); font-weight:400}
+.stat th:first-child,.stat td:first-child{text-align:left}
+.stat tr.emp{cursor:pointer}
+.stat td.bad{color:var(--err); font-weight:700}
+.stat td.det{text-align:left; background:var(--bg); font-size:.875rem; line-height:1.8; color:var(--ink)}
+body.recmode main{max-width:1100px}
+.tab-off{display:none !important}
+.tabs{position:sticky; top:0; z-index:20; display:flex; gap:6px; padding:8px 0; margin:-8px 0 -8px; background:var(--bg)}
+.tabs button{flex:1; padding:12px 8px; font-size:1rem; border-radius:10px; color:var(--ink); background:var(--card); border:1px solid var(--line)}
+.tabs button[aria-selected="true"]{background:var(--in); color:#fff; border-color:var(--in)}
+#recMain{display:flex; flex-direction:column; gap:16px}
+.rec-top{display:flex; justify-content:space-between; align-items:center; gap:12px}
+.rec-emps{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px}
+.rec-emps button{width:100%; text-align:left; padding:9px 10px; border-radius:8px; font-size:.9375rem; font-weight:600;
+  color:var(--ink); background:transparent; border:1px solid transparent}
+.rec-emps button small{display:block; font-weight:400; color:var(--muted); font-size:.8125rem; margin-top:2px}
+.rec-emps button[aria-pressed="true"]{background:rgba(31,78,121,.12); border-color:var(--in)}
+@media (min-width:820px){
+  body.recmode #recArea{display:grid; grid-template-columns:230px minmax(0,1fr); align-items:start; gap:16px; margin-top:0}
+  body.recmode #recSide{position:sticky; top:16px}
+  body.recmode #recMain{display:flex; flex-direction:column; gap:16px}
+  body.recmode .box textarea#rcFacts{min-height:260px}
+  body.recmode .box textarea#rcPlan{min-height:140px}
+}
 @media (prefers-reduced-motion:reduce){button{transition:none}}
 </style>
 </head>
@@ -181,19 +216,29 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     <p id="hello">你好</p>
   </header>
 
-  <section class="clock" aria-label="目前時間">
+  <!-- 員工紀錄頁（?page=records）：管理員看全部、員工只看自己 -->
+  <nav class="tabs" id="tabs" hidden aria-label="頁面">
+    <button type="button" data-go="att" aria-selected="true">考勤</button>
+    <button type="button" data-go="rec" aria-selected="false">員工紀錄</button>
+  </nav>
+  <div class="rec-top" id="recTop" hidden data-tab="rec">
+    <span></span>
+    <button class="primary small-btn" id="btnRecNew">＋ 新增紀錄</button>
+  </div>
+
+  <section class="clock" aria-label="目前時間" data-tab="att">
     <div class="time" id="time">--:--:--</div>
     <div class="date" id="date"></div>
   </section>
 
   <!-- 需要員工確認的紀錄（書面警告、PIP 改善）-->
-  <section class="box must" id="mustBox" hidden>
+  <section class="box must" id="mustBox" hidden data-tab="att rec">
     <h2>⚠️ 請閱讀並確認</h2>
     <p class="hint">主管為你建立了以下紀錄，請詳細閱讀後按「我已閱讀並確認」。系統會記錄確認時間。</p>
     <ul class="people" id="mustList"></ul>
   </section>
 
-  <section class="board" id="boardBox" hidden>
+  <section class="board" id="boardBox" hidden data-tab="att">
     <h2>📣 公告欄</h2>
     <div id="boardBody"></div>
   </section>
@@ -209,7 +254,7 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
   </section>
 
   <!-- 打卡 -->
-  <div id="punchArea" hidden>
+  <div id="punchArea" hidden data-tab="att">
     <div class="actions">
       <button id="btnIn">上班打卡</button>
       <button id="btnOut">下班打卡</button>
@@ -218,7 +263,7 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
 
   <div class="status" id="status" role="status" aria-live="polite">準備中…</div>
 
-  <section class="box" id="fieldBox" hidden>
+  <section class="box" id="fieldBox" hidden data-tab="att">
     <h2>外出工作嗎？請填寫外勤原因</h2>
     <textarea id="fdReason" rows="2" maxlength="100" placeholder="例如：去桃園交車"></textarea>
     <div class="box-actions">
@@ -227,27 +272,27 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     </div>
   </section>
 
-  <section class="box" id="todayBox" hidden>
+  <section class="box" id="todayBox" hidden data-tab="att">
     <h2>我今天的打卡</h2>
     <ul class="mytoday" id="myToday"></ul>
   </section>
 
-  <section class="box" id="annualBox" hidden>
+  <section class="box" id="annualBox" hidden data-tab="att">
     <h2>我的假期</h2>
     <div id="annualBody"></div>
   </section>
 
-  <div class="row" id="empTools" hidden style="grid-template-columns:1fr 1fr 1fr">
-    <button class="ghost single" id="openLeave">申請請假</button>
-    <button class="ghost single" id="openOT" hidden>申請加班</button>
-    <button class="ghost single" id="openSched">查看班表</button>
+  <div class="apply-grp" id="empTools" hidden data-tab="att">
+    <button id="openLeave">申請請假</button>
+    <button id="openOT" hidden>申請加班</button>
+    <button id="openMk">補打卡</button>
   </div>
-  <div class="row" id="empTools2" hidden>
-    <button class="ghost single" id="openMk">補打卡</button>
+  <div class="tool-grp" id="empTools2" hidden data-tab="att">
+    <button class="ghost single" id="openSched">查看班表</button>
     <button class="ghost single" id="rulesBtn">📋 出勤規範</button>
   </div>
 
-  <section class="box" id="mkBox" hidden>
+  <section class="box" id="mkBox" hidden data-tab="att">
     <h2>補打卡申請 <small style="font-weight:400;color:var(--muted)">（只能補今天，主管查證後核准）</small></h2>
     <label for="mkType">補哪一個</label>
     <select id="mkType"><option value="上班">上班</option><option value="下班">下班</option></select>
@@ -262,14 +307,12 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     </div>
   </section>
 
-  <section class="box" id="myMkBox" hidden>
-    <h2>本月漏打卡</h2>
-    <div class="mk-count" id="mkCount"></div>
-    <p class="rule-note">每完成 1 次補打卡，記 1 次漏打卡。每月 <b>2 次內免責</b>；<b>第 3 次起</b>列入績效考核扣分，並調整當月「出勤考核獎金」（扣減後當月實領薪資不低於法定基本工資）。當天沒有補登的，紀錄為未打卡。</p>
+  <section class="box" id="myMkBox" hidden data-tab="att">
+    <h2>補打卡審核中</h2>
     <ul class="people" id="myMk"></ul>
   </section>
 
-  <section class="sched" id="schedArea" hidden>
+  <section class="sched" id="schedArea" hidden data-tab="att">
     <div class="sched-head">
       <button class="ghost icon-btn" id="schPrev" aria-label="上個月">◀</button>
       <h2 id="schTitle">班表</h2>
@@ -294,7 +337,7 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     </div>
   </section>
 
-  <section class="box" id="leaveBox" hidden>
+  <section class="box" id="leaveBox" hidden data-tab="att">
     <h2>申請請假 <small style="font-weight:400;color:var(--muted)">（主管核准後才算完成）</small></h2>
     <label for="lvType">假別</label>
     <select id="lvType"></select>
@@ -324,12 +367,12 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     </div>
   </section>
 
-  <section class="box" id="myLeavesBox" hidden>
+  <section class="box" id="myLeavesBox" hidden data-tab="att">
     <h2>我的請假</h2>
     <ul class="people" id="myLeaves"></ul>
   </section>
 
-  <section class="box" id="otBox" hidden>
+  <section class="box" id="otBox" hidden data-tab="att">
     <h2>申請加班 <small style="font-weight:400;color:var(--muted)">（要在加班開始前申請，一律補休）</small></h2>
     <label for="otDate">日期</label>
     <input type="date" id="otDate">
@@ -347,151 +390,135 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     </div>
   </section>
 
-  <section class="box" id="myOTBox" hidden>
+  <section class="box" id="myOTBox" hidden data-tab="att">
     <h2>我的加班 <small style="font-weight:400;color:var(--muted)" id="otTotal"></small></h2>
     <ul class="people" id="myOTs"></ul>
   </section>
 
-  <section class="box" id="myRecBox" hidden>
+  <section class="box" id="myRecBox" hidden data-tab="rec">
     <h2>我的紀錄</h2>
     <ul class="people" id="myRecs"></ul>
   </section>
 
+
+  <!-- 員工紀錄 -->
+  <div class="rec-area" id="recArea" hidden data-tab="rec">
+    <section class="box" id="recSide">
+      <h2>員工</h2>
+      <ul class="rec-emps" id="recEmps"></ul>
+    </section>
+    <div id="recMain">
+    <section class="box" id="recForm" hidden>
+      <h2 id="rcTitle">新增紀錄</h2>
+      <label for="rcEmp">員工</label>
+      <select id="rcEmp"></select>
+      <p class="hint" id="rcTenure"></p>
+      <div class="row">
+        <div class="field"><label for="rcDate">日期</label><input type="date" id="rcDate"></div>
+        <div class="field"><label for="rcTime">時間</label><input type="time" id="rcTime"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="rcCat">類別</label><select id="rcCat"></select></div>
+        <div class="field"><label for="rcStatus">狀態</label><select id="rcStatus"></select></div>
+      </div>
+      <p class="hint" id="rcConfirmHint" hidden style="color:var(--err)">此類別儲存後會 LINE 通知員工，員工須按「已讀確認」。</p>
+      <div class="vis-row">
+        <label class="chip"><input type="checkbox" id="rcVisible"><span>讓員工看得到這筆紀錄</span></label>
+        <p class="hint" id="rcVisHint"></p>
+      </div>
+      <label for="rcTopic">溝通主題與事件</label>
+      <input id="rcTopic" maxlength="100" placeholder="例如：上週連續 3 天遲到">
+      <label for="rcFacts">具體事實</label>
+      <textarea id="rcFacts" rows="4" maxlength="3000" placeholder="時間、地點、發生了什麼事，盡量寫客觀事實"></textarea>
+      <label for="rcPlan">改善方向</label>
+      <textarea id="rcPlan" rows="3" maxlength="2000" placeholder="雙方同意的改善做法"></textarea>
+      <label for="rcDue">改善期限（可不填）</label>
+      <input type="date" id="rcDue">
+      <label>佐證（照片或連結）</label>
+      <ul class="people" id="rcEv"></ul>
+      <label class="upload-btn">📷 上傳照片（可一次選多張）
+        <input type="file" id="rcFile" accept="image/*" multiple>
+      </label>
+      <div class="ev-tools">
+        <input id="rcLink" type="url" placeholder="或貼上連結 https://…" aria-label="佐證連結">
+        <button class="ghost small-btn" id="btnAddLink">加入</button>
+      </div>
+      <label>參與人員</label>
+      <div class="chips" id="rcPeople"></div>
+      <label for="rcMemo">備註（只有主管看得到）</label>
+      <textarea id="rcMemo" rows="2" maxlength="1000"></textarea>
+      <div class="box-actions">
+        <button class="primary" id="btnRecSave">儲存紀錄</button>
+        <button class="ghost" id="btnRecCancel">取消</button>
+      </div>
+    </section>
+
+    <section class="box">
+      <h2 id="rfTitle">全部紀錄</h2>
+      <select id="rfEmp" aria-label="篩選員工" hidden></select>
+      <div class="row">
+        <select id="rfCat" aria-label="篩選類別"></select>
+        <select id="rfStatus" aria-label="篩選狀態"></select>
+      </div>
+      <p class="hint" id="rfCount"></p>
+      <ul class="people" id="recList"></ul>
+    </section>
+    </div>
+  </div>
+
   <!-- 管理頁（只有管理員看得到）-->
-  <section id="adminArea" hidden>
+  <section id="adminArea" hidden data-tab="att">
     <div class="admin-head">
       <h2>管理</h2>
       <div class="btns">
-        <button class="ghost small-btn" id="btnRecOpen">員工紀錄</button>
         <button class="ghost small-btn" id="btnRefresh">重新整理</button>
       </div>
     </div>
 
-    <!-- 員工紀錄 -->
-    <div class="rec-area" id="recArea" hidden>
-      <section class="box" id="recForm" hidden>
-        <h2 id="rcTitle">新增紀錄</h2>
-        <label for="rcEmp">員工</label>
-        <select id="rcEmp"></select>
-        <p class="hint" id="rcTenure"></p>
-        <div class="row">
-          <div class="field"><label for="rcDate">日期</label><input type="date" id="rcDate"></div>
-          <div class="field"><label for="rcTime">時間</label><input type="time" id="rcTime"></div>
-        </div>
-        <div class="row">
-          <div class="field"><label for="rcCat">類別</label><select id="rcCat"></select></div>
-          <div class="field"><label for="rcStatus">狀態</label><select id="rcStatus"></select></div>
-        </div>
-        <p class="hint" id="rcConfirmHint" hidden style="color:var(--err)">此類別儲存後會 LINE 通知員工，員工須按「已讀確認」。</p>
-        <div class="vis-row">
-          <label class="chip"><input type="checkbox" id="rcVisible"><span>讓員工看得到這筆紀錄</span></label>
-          <p class="hint" id="rcVisHint"></p>
-        </div>
-        <label for="rcTopic">溝通主題與事件</label>
-        <input id="rcTopic" maxlength="100" placeholder="例如：上週連續 3 天遲到">
-        <label for="rcFacts">具體事實</label>
-        <textarea id="rcFacts" rows="4" maxlength="3000" placeholder="時間、地點、發生了什麼事，盡量寫客觀事實"></textarea>
-        <label for="rcPlan">改善方向</label>
-        <textarea id="rcPlan" rows="3" maxlength="2000" placeholder="雙方同意的改善做法"></textarea>
-        <label for="rcDue">改善期限（可不填）</label>
-        <input type="date" id="rcDue">
-        <label>佐證（照片或連結）</label>
-        <ul class="people" id="rcEv"></ul>
-        <label class="upload-btn">📷 上傳照片（可一次選多張）
-          <input type="file" id="rcFile" accept="image/*" multiple>
-        </label>
-        <div class="ev-tools">
-          <input id="rcLink" type="url" placeholder="或貼上連結 https://…" aria-label="佐證連結">
-          <button class="ghost small-btn" id="btnAddLink">加入</button>
-        </div>
-        <label>參與人員</label>
-        <div class="chips" id="rcPeople"></div>
-        <label for="rcMemo">備註（只有主管看得到）</label>
-        <textarea id="rcMemo" rows="2" maxlength="1000"></textarea>
-        <div class="box-actions">
-          <button class="primary" id="btnRecSave">儲存紀錄</button>
-          <button class="ghost" id="btnRecCancel">取消</button>
-        </div>
-      </section>
-
-      <section class="box">
-        <h2>員工紀錄</h2>
-        <div class="row">
-          <select id="rfEmp" aria-label="篩選員工"></select>
-          <select id="rfCat" aria-label="篩選類別"></select>
-        </div>
-        <div class="row">
-          <select id="rfStatus" aria-label="篩選狀態"></select>
-          <button class="primary small-btn" id="btnRecNew">＋ 新增紀錄</button>
-        </div>
-        <p class="hint" id="rfCount"></p>
-        <ul class="people" id="recList"></ul>
-      </section>
-    </div>
-
-    <section class="box" style="margin-top:16px">
-      <h2>今日到班 <span id="adDate" class="empty" style="font-weight:400"></span></h2>
-      <div class="summary" id="adSummary"></div>
-      <ul class="people" id="adToday"></ul>
-    </section>
-
-    <section class="box" style="margin-top:16px">
-      <h2>待審核請假</h2>
-      <ul class="people" id="adLeaves"></ul>
-    </section>
-
-    <section class="box" style="margin-top:16px">
-      <h2>待審核補打卡</h2>
-      <p class="hint">請調閱監視器確認實際時間，必要時修改「查證時間」再核准。核准後記 1 次漏打卡。</p>
-      <ul class="people" id="adMk"></ul>
-    </section>
-
-    <section class="box" style="margin-top:16px">
-      <h2>本月漏打卡統計 <small id="adMkMonth" style="font-weight:400;color:var(--muted)"></small></h2>
-      <ul class="people" id="adMkSum"></ul>
-    </section>
-
-    <section class="box" style="margin-top:16px">
-      <h2>主管代請假 <small style="font-weight:400;color:var(--muted)">（例如颱風假，送出即核准）</small></h2>
-      <label>員工（可複選）</label>
-      <div class="proxy-emps" id="pxEmps"></div>
-      <label for="pxType">假別</label>
-      <select id="pxType"></select>
-      <label for="pxStartDate">開始</label>
-      <div class="row"><input type="date" id="pxStartDate"><input type="time" id="pxStartTime" aria-label="開始時間"></div>
-      <label for="pxEndDate">結束</label>
-      <div class="row"><input type="date" id="pxEndDate"><input type="time" id="pxEndTime" aria-label="結束時間"></div>
-      <label for="pxHours">時數（以 1 小時為單位）</label>
-      <input type="number" id="pxHours" min="1" step="1" inputmode="numeric">
-      <label for="pxReason">備註</label>
-      <input id="pxReason" maxlength="100" placeholder="例如：桃園市政府公告停班">
-      <button class="primary single" id="btnProxy">替勾選的員工請假</button>
-    </section>
-
-    <section class="box" style="margin-top:16px" id="adOTBox" hidden>
-      <h2>待審核加班</h2>
-      <ul class="people" id="adOTs"></ul>
-    </section>
-
-    <section class="box" style="margin-top:16px">
+    <section class="box fold" style="margin-top:16px" data-fold="post">
       <h2>發布公告</h2>
       <textarea id="adPostText" rows="3" maxlength="500" placeholder="例如：11/25 例會，請準時出席"></textarea>
       <button class="primary single" id="btnPost">發布到公告欄</button>
       <ul class="people" id="adBoard"></ul>
     </section>
 
-    <section class="box" style="margin-top:16px" id="adPayoutBox" hidden>
+    <section class="box fold" style="margin-top:16px" data-fold="today">
+      <h2>今日到班 <span class="cnt" id="adSummary"></span></h2>
+      <p class="hint" id="adDate"></p>
+      <ul class="people" id="adToday"></ul>
+    </section>
+
+    <section class="box fold" style="margin-top:16px" data-fold="review">
+      <h2>待審核 <span class="cnt" id="rvCnt"></span></h2>
+      <p class="empty" id="rvEmpty">目前沒有待審核的申請 👍</p>
+      <ul class="people rv-list" id="adLeaves"></ul>
+      <ul class="people rv-list" id="adOTs"></ul>
+      <ul class="people rv-list" id="adMk"></ul>
+    </section>
+
+    <section class="box fold" style="margin-top:16px" data-fold="stats">
+      <h2>出勤異常統計 <span class="cnt" id="stCnt"></span></h2>
+      <div class="stat-nav">
+        <button class="ghost icon-btn" id="stPrev" aria-label="上個月">◀</button>
+        <div><b id="stTitle"></b><div class="hint" id="stRange"></div></div>
+        <button class="ghost icon-btn" id="stNext" aria-label="下個月">▶</button>
+      </div>
+      <div id="stBody"></div>
+      <p class="hint">未打卡：當天沒有上班或下班打卡。遲到：晚於上班時間（晚 1 秒就算；請假涵蓋上班時間的，以請假結束時間為準）。休假日、整天請假不列入；今天還沒結束，今天只算遲到。點員工名字可以看日期明細。</p>
+    </section>
+
+    <section class="box fold" style="margin-top:16px" id="adPayoutBox" data-fold="payout" hidden>
       <h2>特休到期未休（需折算工資）</h2>
       <ul class="people" id="adPayout"></ul>
     </section>
 
-    <section class="box" style="margin-top:16px">
-      <h2>待核准加入</h2>
+    <section class="box fold" style="margin-top:16px" data-fold="pending">
+      <h2>待核准加入 <span class="cnt" id="adPendingCnt"></span></h2>
       <ul class="people" id="adPending"></ul>
     </section>
 
-    <section class="box" style="margin-top:16px">
-      <h2>員工名單</h2>
+    <section class="box fold" style="margin-top:16px" data-fold="emps">
+      <h2>員工名單 <span class="cnt" id="adEmpCnt"></span></h2>
       <ul class="people" id="adEmployees"></ul>
       <details id="adResignedWrap">
         <summary>已離職員工</summary>
@@ -500,7 +527,7 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     </section>
   </section>
 
-  <p class="note">打卡時會讀取一次手機位置，用來確認你在打卡地點附近，不會持續追蹤。</p>
+  <p class="note" data-tab="att">打卡時會讀取一次手機位置，用來確認你在打卡地點附近，不會持續追蹤。</p>
 </main>
 
 <div id="rulesBox" hidden>
@@ -525,6 +552,36 @@ const $ = id => document.getElementById(id);
 let pending = null;   // 範圍外時，暫存這次打卡的資料
 let busy = false;
 let isAdmin = false;
+let PAGE = '';        // 'records' = 員工紀錄頁
+
+// 管理區每一塊都可以收起；每次打開預設收起，需要時再點開
+function setupFolds() {
+  document.querySelectorAll('.fold').forEach(sec => {
+    sec.classList.add('closed');
+    const h = sec.querySelector(':scope > h2');
+    h.setAttribute('role', 'button'); h.tabIndex = 0;
+    const flip = () => sec.classList.toggle('closed');
+    h.addEventListener('click', flip);
+    h.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+  });
+}
+function pageFromUrl() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('page')) return q.get('page');
+  const st = q.get('liff.state');
+  return st ? (new URLSearchParams(st.replace(/^[^?]*\?/, '')).get('page') || '') : '';
+}
+// 上方選單：考勤／員工紀錄（同一個頁面切換，不用另外設定 LINE 圖文選單）
+let tab = 'att', recLoaded = false, meCache = null;
+function showTab(t, first) {
+  tab = t;
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.go === t)));
+  document.querySelectorAll('[data-tab]').forEach(n => n.classList.toggle('tab-off', n.dataset.tab.split(' ').indexOf(t) < 0));
+  document.body.classList.toggle('recmode', t === 'rec' && isAdmin);
+  if (t === 'rec') openRecordsTab();
+  else if (!first) show('請選擇上班或下班打卡。');
+  if (!first) window.scrollTo(0, 0);
+}
 
 // ---------- 時鐘 ----------
 function tick() {
@@ -637,6 +694,7 @@ function render(me) {
     return;
   }
   $('hello').textContent = emp.name + '，你好';
+  PAGE = pageFromUrl();
   if (emp.status === '待核准') {
     show('已送出加入申請，等待主管核准。核准後重新開啟此頁面就能打卡。');
     return;
@@ -645,6 +703,9 @@ function render(me) {
     show('你的帳號已停用，如有疑問請聯絡主管。', 'err');
     return;
   }
+  meCache = me;
+  isAdmin = emp.role === '管理員';
+  $('tabs').hidden = false;
   $('punchArea').hidden = false;
   renderMyToday(me.today);
   $('lvType').replaceChildren(...(me.leaveTypes || []).map(t => el('option', { value: t, text: t })));
@@ -652,8 +713,8 @@ function render(me) {
   $('empTools2').hidden = false;
   loadMk();
   renderMyLeaves(me.leaves);
-  renderAnnual(me.annual, me.bdLeave);
-  renderBoard(me.board, me.birthdays);
+  renderAnnual(me.annual);
+  renderBoard(me.board);
   renderMyRecords(me.records);
   $('openOT').hidden = !me.ot;   // 後台還沒更新 v14 時不顯示
   renderMyOT(me.ot);
@@ -664,6 +725,7 @@ function render(me) {
     $('adminArea').hidden = false;
     loadAdmin();
   }
+  showTab(PAGE === 'records' ? 'rec' : 'att', true);
 }
 
 // ---------- 申請加入 ----------
@@ -753,15 +815,12 @@ async function sendField() {
 
 // ---------- 特休 ----------
 let annual = null;
-let bdLeave = null;
-function renderAnnual(a, bd) {
+function renderAnnual(a) {
   annual = a || null;
-  if (bd !== undefined) bdLeave = bd;
   const body = $('annualBody');
   $('annualBox').hidden = false;
-  const bdLine = bdLeave ? el('p', { class: 'hint', text: '🎂 生日假：' + bdLeave.text }) : null;
   if (!a || !a.hired) {
-    body.replaceChildren(el('p', { class: 'empty', text: '主管還沒設定你的到職日，設定後就能看到特休時數。' }), bdLine || '');
+    body.replaceChildren(el('p', { class: 'empty', text: '主管還沒設定你的到職日，設定後就能看到特休時數。' }));
     updateAnnualHint();
     return;
   }
@@ -772,21 +831,13 @@ function renderAnnual(a, bd) {
   lines.push('到職日：' + a.hired);
   body.replaceChildren(
     el('div', { class: 'annual-big', text: String(a.available) }, [el('small', { text: '小時特休可用' })]),
-    el('ul', { class: 'annual-lines' }, lines.map(t => el('li', { text: t }))),
-    bdLine || ''
+    el('ul', { class: 'annual-lines' }, lines.map(t => el('li', { text: t })))
   );
   updateAnnualHint();
 }
 function updateAnnualHint() {
   const hint = $('lvAnnualHint');
   const type = $('lvType').value;
-  if (type === '生日假') {
-    hint.hidden = false;
-    hint.textContent = '🎂 ' + (bdLeave ? bdLeave.text : '') + '（必須整天 8 小時，開始和結束要同一天）';
-    $('lvHours').value = '8';
-    $('lvEndDate').value = $('lvStartDate').value;
-    return;
-  }
   const isAnnual = type === '特休';
   hint.hidden = !isAnnual;
   if (isAnnual) hint.textContent = annual && annual.hired
@@ -795,9 +846,8 @@ function updateAnnualHint() {
 }
 
 // ---------- 公告欄 ----------
-function renderBoard(posts, birthdays) {
+function renderBoard(posts) {
   const items = [];
-  (birthdays || []).forEach(n => items.push(el('p', { class: 'bd', text: '🎂 今天是 ' + n + ' 的生日！大家記得跟他說聲生日快樂 🎉' })));
   (posts || []).forEach(p => items.push(el('div', { class: 'post' }, [
     el('p', { text: p.text }), el('small', { text: p.time + '・' + p.by })
   ])));
@@ -862,9 +912,9 @@ function openLeave() {
   $('lvStartDate').value = todayStr();
   $('lvEndDate').value = todayStr();
   $('leaveBox').hidden = false;
-  $('openLeave').hidden = true;
+  $('leaveBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-function closeLeave() { $('leaveBox').hidden = true; $('openLeave').hidden = false; }
+function closeLeave() { $('leaveBox').hidden = true; }
 
 async function sendLeave() {
   const v = id => $(id).value.trim();
@@ -895,7 +945,7 @@ async function sendLeave() {
       startDate: v('lvStartDate'), startTime: v('lvStartTime'),
       endDate: v('lvEndDate'), endTime: v('lvEndTime'), hours: hours, reason: v('lvReason'), proof: proof });
     show(r.message, r.ok ? 'ok' : 'err');
-    if (r.ok) { closeLeave(); renderMyLeaves(r.leaves); renderAnnual(r.annual, r.bdLeave); if (isAdmin) loadAdmin(); }
+    if (r.ok) { closeLeave(); renderMyLeaves(r.leaves); renderAnnual(r.annual); if (isAdmin) loadAdmin(); }
   } catch (e) { show('送出失敗，請確認網路後再試一次。', 'err'); }
   setBusy(false);
 }
@@ -942,7 +992,7 @@ async function cancelLeave(l) {
   try {
     const r = await api({ action: 'leave_cancel', id: l.id });
     show(r.message, r.ok ? 'ok' : 'err');
-    if (r.ok) { renderMyLeaves(r.leaves); renderAnnual(r.annual, r.bdLeave); if (isAdmin) loadAdmin(); }
+    if (r.ok) { renderMyLeaves(r.leaves); renderAnnual(r.annual); if (isAdmin) loadAdmin(); }
   } catch (e) { show('操作失敗，請再試一次。', 'err'); }
   setBusy(false);
 }
@@ -975,9 +1025,9 @@ function openOT() {
   $('otDate').value = todayStr();
   updateOTHint();
   $('otBox').hidden = false;
-  $('openOT').hidden = true;
+  $('otBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-function closeOT() { $('otBox').hidden = true; $('openOT').hidden = false; }
+function closeOT() { $('otBox').hidden = true; }
 
 async function sendOT() {
   const v = id => $(id).value.trim();
@@ -1070,7 +1120,9 @@ function renderMyRecords(list) {
     ])
   ])));
   const rest = list.filter(x => !(x.needConfirm && !x.confirmed));
-  $('myRecBox').hidden = !rest.length;
+  if (isAdmin) return;   // 管理員在員工紀錄頁看全部
+  $('myRecBox').hidden = false;
+  if (!rest.length) { $('myRecs').replaceChildren(el('li', {}, [el('p', { class: 'empty', text: must.length ? '沒有其他紀錄' : '目前沒有紀錄' })])); return; }
   $('myRecs').replaceChildren(...rest.map(x => el('li', {}, [
     el('span', { class: 'who', text: (x.reward ? '🎉 ' : '') + x.cat }, [el('small', { text: x.date })]),
     el('button', { class: 'ghost small-btn', text: '內容', onclick: ev => toggleDetail(ev, () => recDetail(x, false)) }),
@@ -1084,7 +1136,7 @@ async function confirmRec(x) {
   try {
     const r = await api({ action: 'rec_confirm', id: x.id });
     show(r.message, r.ok ? 'ok' : 'err');
-    if (r.ok) renderMyRecords(r.records);
+    if (r.ok) { if (meCache) meCache.records = r.records; renderMyRecords(r.records); }
   } catch (e) { show('操作失敗，請再試一次。', 'err'); }
   setBusy(false);
 }
@@ -1094,14 +1146,15 @@ let rec = null;        // 管理資料
 let recEdit = null;    // 正在編輯的紀錄（null = 新增）
 let recEv = [];        // 表單裡的佐證連結
 
-async function toggleRec() {
-  if (!$('recArea').hidden) {
-    $('recArea').hidden = true; closeRecForm(); $('btnRecOpen').textContent = '員工紀錄';
+function openRecordsTab() {
+  if (isAdmin) {
+    $('recTop').hidden = false;
+    $('recArea').hidden = false;
+    if (!recLoaded) { recLoaded = true; loadRec(); } else show('員工紀錄');
     return;
   }
-  $('recArea').hidden = false;
-  $('btnRecOpen').textContent = '收起紀錄';
-  await loadRec();
+  renderMyRecords(meCache ? meCache.records : []);   // 員工只拿得到自己的紀錄（後台依 LINE 身分過濾）
+  show('這裡是你的紀錄，只有你和主管看得到。');
 }
 
 async function loadRec() {
@@ -1120,6 +1173,18 @@ function fillSelect(id, first, items) {
   $(id).replaceChildren(...(first ? [el('option', { value: '', text: first })] : []),
     ...items.map(it => el('option', { value: it.value, text: it.text })));
   if (items.some(it => it.value === keep)) $(id).value = keep;
+}
+
+function renderRecEmps() {
+  const cur = $('rfEmp').value;
+  const btn = (value, title, sub) => el('li', {}, [el('button', { 'aria-pressed': String(cur === value),
+    onclick: () => { $('rfEmp').value = value; renderRecEmps(); renderRecList(); } }, [
+    document.createTextNode(title), sub ? el('small', { text: sub }) : null])]);
+  const n = id => rec.records.filter(x => !x.voided && x.lineId === id).length;
+  const act = rec.employees.filter(e => e.status === '在職'), gone = rec.employees.filter(e => e.status !== '在職');
+  $('recEmps').replaceChildren(btn('', '全部員工', rec.records.filter(x => !x.voided).length + ' 筆'),
+    ...act.map(e => btn(e.lineId, e.name, e.tenure + '・' + n(e.lineId) + ' 筆')),
+    ...gone.map(e => btn(e.lineId, e.name + '（離職）', n(e.lineId) + ' 筆')));
 }
 
 function fillRecFilters() {
@@ -1143,6 +1208,8 @@ function renderRecList() {
   };
   const list = rec.records.filter(x => (!fe || x.lineId === fe) && (!fc || x.cat === fc) && match(x));
   const emp = fe ? rec.employees.find(e => e.lineId === fe) : null;
+  renderRecEmps();
+  $('rfTitle').textContent = emp ? emp.name + ' 的紀錄' : '全部紀錄';
   $('rfCount').textContent = (emp ? emp.name + '：' + emp.tenure + '・' : '') + '共 ' + list.length + ' 筆';
   $('recList').replaceChildren(...(list.length ? list.map(x => el('li', x.voided ? { class: 'voided' } : {}, [
     el('span', { class: 'who', text: x.name }, [el('small', { text: (x.reward ? '🎉 ' : '') + x.cat })]),
@@ -1305,7 +1372,7 @@ async function saveRec() {
       visible: visible });
     if (r.ok) {
       closeRecForm(); setBusy(false); await loadRec(); show(r.message, 'ok');
-      $('recArea').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('recMain').scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     show(r.message, 'err');
@@ -1504,17 +1571,29 @@ async function loadAdmin() {
     const r = await api({ action: 'admin' });
     if (!r.ok) { show(r.message, 'err'); return; }
     renderAdmin(r);
-    fillProxy(r.employees);
     loadMkAdmin();
+    loadStats(stMonth);
   } catch (e) {
     show('管理資料讀取失敗，請按「重新整理」。', 'err');
   }
 }
 
+// 待審核：請假、加班、補打卡都放在同一個清單
+const rvCount = { leave: 0, ot: 0, mk: 0 };
+function setReview(k, n) {
+  rvCount[k] = n;
+  const total = rvCount.leave + rvCount.ot + rvCount.mk;
+  $('rvCnt').textContent = total ? '（' + total + ' 筆）' : '';
+  $('rvEmpty').hidden = !!total;
+}
+
 function renderAdmin(r) {
   $('adDate').textContent = r.date;
   const arrived = r.attendance.filter(a => a.inTime).length;
-  $('adSummary').textContent = '已到班 ' + arrived + ' / ' + r.attendance.length + ' 人';
+  $('adSummary').textContent = '（已到班 ' + arrived + ' / ' + r.attendance.length + ' 人）';
+  setReview('leave', r.leavesPending.length);
+  setReview('ot', (r.otPending || []).length);
+  $('adPendingCnt').textContent = r.pending.length ? '（' + r.pending.length + ' 人）' : '';
   $('adToday').replaceChildren(...r.attendance.map(a => el('li', {}, [
     el('span', { class: 'who', text: a.name }, [el('small', { text: a.dept })]),
     a.inTime ? (a.inResult === '外勤' ? el('span', { class: 'tag field', text: '外勤' }) : el('span', { class: 'tag ok', text: '已到' }))
@@ -1528,7 +1607,7 @@ function renderAdmin(r) {
 
   $('adLeaves').replaceChildren(...(r.leavesPending.length ? r.leavesPending.map(l => el('li', {}, [
     el('span', { class: 'who', text: l.name }, [el('small', { text: l.dept })]),
-    el('span', { class: 'tag field', text: l.type + ' ' + l.hours + 'h' }),
+    el('span', { class: 'tag field', text: '請假・' + l.type + ' ' + l.hours + 'h' }),
     el('div', { class: 'times' }, [
       el('span', { text: l.start + ' ～ ' + l.end }),
       el('span', { text: '原因：' + (l.reason || '—') }),
@@ -1540,10 +1619,9 @@ function renderAdmin(r) {
                if (l.proofNeed && !l.proof) { b.setAttribute('data-lock', '1'); b.disabled = true; b.title = '還沒上傳證明，不能核准'; } return b; })(),
       el('button', { class: 'ghost small-btn', text: '不同意', onclick: () => decideLeave(l, false) })
     ])
-  ])) : [el('li', {}, [el('p', { class: 'empty', text: '目前沒有待審核的請假' })])]));
+  ])) : []));
 
-  $('adOTBox').hidden = !r.otPending;
-  if (r.otPending) $('adOTs').replaceChildren(...(r.otPending.length ? r.otPending.map(o => el('li', {}, [
+  $('adOTs').replaceChildren(...((r.otPending || []).length ? r.otPending.map(o => el('li', {}, [
     el('span', { class: 'who', text: o.name }, [el('small', { text: o.dept })]),
     el('span', { class: 'tag field', text: '加班 ' + o.hours + 'h' }),
     el('div', { class: 'times' }, [
@@ -1554,7 +1632,7 @@ function renderAdmin(r) {
       el('button', { class: 'primary small-btn', text: '同意', onclick: () => decideOT(o, true) }),
       el('button', { class: 'ghost small-btn', text: '不同意', onclick: () => decideOT(o, false) })
     ])
-  ])) : [el('li', {}, [el('p', { class: 'empty', text: '目前沒有待審核的加班' })])]));
+  ])) : []));
 
   $('adPending').replaceChildren(...(r.pending.length ? r.pending.map(p => el('li', {}, [
     el('span', { class: 'who', text: p.name }, [el('small', { text: p.dept })]),
@@ -1567,6 +1645,7 @@ function renderAdmin(r) {
 
   const active = r.employees.filter(e => e.status === '在職');
   const resigned = r.employees.filter(e => e.status === '離職');
+  $('adEmpCnt').textContent = '（在職 ' + active.length + ' 人）';
   $('adBoard').replaceChildren(...(r.board || []).map(p => el('li', {}, [
     el('span', { class: 'who', text: p.text.length > 40 ? p.text.slice(0, 40) + '…' : p.text }),
     el('button', { class: 'ghost small-btn', text: '下架', onclick: () => unpost(p) }),
@@ -1626,28 +1705,23 @@ async function loadMk() {
     if (r.ok) { mk = r; renderMk(); }
   } catch (e) { /* 補打卡資料讀不到不影響打卡 */ }
 }
+// 員工只看到「審核中」的補打卡（可取消）；漏打卡次數由主管每月結算時給員工簽名
 function renderMk() {
   if (!mk) return;
-  const over = mk.count > mk.free;
-  $('mkCount').textContent = mk.count + ' 次' + (over ? '（已超過 ' + mk.free + ' 次，將調整本月出勤考核獎金）'
-    : mk.count === mk.free ? '（已達免責上限，下一次起調整出勤考核獎金）' : '（每月 ' + mk.free + ' 次內免責）');
-  $('mkCount').className = 'mk-count' + (mk.count >= mk.free ? ' over' : '');
-  const MK_TAG = { '待審核': 'field', '已核准': 'err', '不核准': 'absent', '已取消': 'absent' };
-  $('myMk').replaceChildren(...mk.list.map(x => el('li', {}, [
-    el('span', { class: 'who', text: x.date.slice(5) + ' ' + x.type + ' ' + (x.verified || x.claim) }),
-    el('span', { class: 'tag ' + (MK_TAG[x.status] || 'absent'), text: x.status === '已核准' ? '已補登・記漏打卡' : x.status }),
+  const list = mk.list.filter(x => x.status === '待審核');
+  $('myMkBox').hidden = !list.length;
+  $('myMk').replaceChildren(...list.map(x => el('li', {}, [
+    el('span', { class: 'who', text: x.date.slice(5) + ' ' + x.type + ' ' + x.claim }),
+    el('span', { class: 'tag field', text: '審核中' }),
     el('div', { class: 'times' }, [
       el('span', { text: '原因：' + x.reason }),
       x.status === '待審核' ? el('button', { class: 'ghost small-btn', text: '取消', onclick: () => cancelMk(x) }) : null
     ])
   ])));
-  $('myMkBox').hidden = false;
 }
 function openMk() {
   $('mkTime').value = nowHM(); $('mkReason').value = '';
-  const next = (mk ? mk.count : 0) + (mk ? mk.pending : 0) + 1;
-  $('mkWarn').textContent = '⚠️ 送出並經主管核准後，這會是本月第 ' + next + ' 次漏打卡。' +
-    (next > 2 ? '已超過 2 次，將列入績效考核並調整當月出勤考核獎金。' : next === 2 ? '這是最後 1 次免責，下一次起將調整出勤考核獎金。' : '每月 2 次內免責。');
+  $('mkWarn').textContent = '⚠️ 補打卡須經主管調閱監視器查證後核准，核准後仍記 1 次漏打卡（詳見「出勤規範」）。';
   $('mkBox').hidden = false;
   $('mkBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -1678,25 +1752,21 @@ async function loadMkAdmin() {
   try {
     const r = await api({ action: 'mk_admin' });
     if (!r.ok) return;
-    $('adMkMonth').textContent = r.month.replace('/', ' 年 ') + ' 月';
+    setReview('mk', r.pending.length);
     $('adMk').replaceChildren(...(r.pending.length ? r.pending.map(x => {
       const inp = el('input', { type: 'time', 'aria-label': '查證時間', style: 'max-width:140px' });
       inp.value = x.claim;
       return el('li', {}, [
         el('span', { class: 'who', text: x.name }, [el('small', { text: x.dept + '・本月已漏打 ' + x.monthCount + ' 次' })]),
-        el('span', { class: 'tag field', text: x.date.slice(5) + ' ' + x.type }),
-        el('div', { class: 'times' }, [el('span', { text: '員工申報 ' + x.claim }), el('span', { text: '原因：' + x.reason })]),
-        el('div', { class: 'times' }, [el('span', { text: '查證時間' }), inp]),
+        el('span', { class: 'tag field', text: '補打卡・' + x.type }),
+        el('div', { class: 'times' }, [el('span', { text: x.date + '　員工申報 ' + x.claim }), el('span', { text: '原因：' + x.reason })]),
+        el('div', { class: 'times' }, [el('span', { text: '調閱監視器後的查證時間' }), inp]),
         el('div', { class: 'btns', style: 'grid-column:1 / -1' }, [
           el('button', { class: 'primary small-btn', text: '核准', onclick: () => decideMk(x, true, inp.value) }),
           el('button', { class: 'ghost small-btn', text: '不核准', onclick: () => decideMk(x, false, '') })
         ])
       ]);
-    }) : [el('li', {}, [el('p', { class: 'empty', text: '目前沒有待審核的補打卡' })])]));
-    $('adMkSum').replaceChildren(...(r.summary.length ? r.summary.map(x => el('li', {}, [
-      el('span', { class: 'who', text: x.name }, [el('small', { text: x.dept })]),
-      el('span', { class: 'tag ' + (x.count > r.free ? 'err' : 'absent'), text: x.count + ' 次' + (x.count > r.free ? '・調整考核獎金' : '') })
-    ])) : [el('li', {}, [el('p', { class: 'empty', text: '本月還沒有人漏打卡 👍' })])]));
+    }) : []));
   } catch (e) { /* 不影響其他管理功能 */ }
 }
 async function decideMk(x, approve, verified) {
@@ -1712,43 +1782,43 @@ async function decideMk(x, approve, verified) {
   setBusy(false);
 }
 
-// ---------- 主管代請假 ----------
-const PROXY_BLOCK = ['特休', '生日假'];
-let proxyFilled = false;
-function fillProxy(employees) {
-  const keep = {};
-  document.querySelectorAll('#pxEmps input:checked').forEach(c => { keep[c.value] = true; });
-  $('pxEmps').replaceChildren(...(employees || []).filter(e => e.status === '在職').map(e => {
-    const c = el('input', { type: 'checkbox', value: e.lineId });
-    c.checked = !!keep[e.lineId];
-    return el('label', {}, [c, el('span', { text: e.name })]);
-  }));
-  if (proxyFilled) return;
-  proxyFilled = true;
-  const types = Array.from($('lvType').options).map(o => o.value).filter(t => PROXY_BLOCK.indexOf(t) < 0);
-  $('pxType').replaceChildren(...types.map(t => el('option', { value: t, text: t })));
-  const typhoon = types.find(t => t.indexOf('颱風') === 0);
-  if (typhoon) $('pxType').value = typhoon;
-  $('pxStartDate').value = $('pxEndDate').value = todayStr();
-  $('pxStartTime').value = '09:30'; $('pxEndTime').value = '19:00'; $('pxHours').value = '8';
+// ---------- 出勤異常統計 ----------
+let stMonth = '';
+function shiftMonth(m, k) {
+  const d = new Date(m + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + k);
+  return d.toISOString().slice(0, 7);
 }
-async function sendProxy() {
-  const v = id => $(id).value.trim();
-  const ids = Array.from(document.querySelectorAll('#pxEmps input:checked')).map(c => c.value);
-  const names = Array.from(document.querySelectorAll('#pxEmps input:checked')).map(c => c.nextSibling.textContent);
-  if (!ids.length) { show('請勾選要代請的員工。', 'err'); return; }
-  const hours = Number(v('pxHours'));
-  if (!(Number.isInteger(hours) && hours >= 1)) { show('時數以 1 小時為單位，請填整數。', 'err'); return; }
-  if (!window.confirm('確定替 ' + names.join('、') + ' 請「' + v('pxType') + '」' + hours + ' 小時？\n送出後直接核准。')) return;
-  setBusy(true);
+async function loadStats(month) {
   try {
-    const r = await api({ action: 'leave_proxy', lineIds: ids, leaveType: v('pxType'),
-      startDate: v('pxStartDate'), startTime: v('pxStartTime'), endDate: v('pxEndDate'), endTime: v('pxEndTime'),
-      hours: hours, reason: v('pxReason') });
-    show(r.message, r.ok ? 'ok' : 'err');
-    if (r.ok) { document.querySelectorAll('#pxEmps input:checked').forEach(c => { c.checked = false; }); $('pxReason').value = ''; }
-  } catch (e) { show('送出失敗，請再試一次。', 'err'); }
-  setBusy(false);
+    const r = await api({ action: 'att_stats', month: month || '' });
+    if (!r.ok) { $('stBody').replaceChildren(el('p', { class: 'empty', text: r.message })); return; }
+    stMonth = r.month;
+    renderStats(r);
+  } catch (e) { $('stBody').replaceChildren(el('p', { class: 'empty', text: '統計讀取失敗，請按「重新整理」。' })); }
+}
+function renderStats(r) {
+  $('stTitle').textContent = r.month.replace('-', ' 年 ') + ' 月';
+  $('stRange').textContent = r.from ? '統計 ' + r.from.slice(5) + ' ～ ' + r.until.slice(5) : '這個月還沒開始';
+  $('stNext').disabled = r.month >= r.today.slice(0, 7).replace('/', '-');
+  $('stNext').toggleAttribute('data-lock', $('stNext').disabled);
+  const thisMonth = r.month === r.today.slice(0, 7).replace('/', '-');
+  $('stCnt').textContent = (thisMonth ? '' : r.month.slice(5) + ' 月・') + (r.list.length ? r.list.length + ' 人有異常' : '無異常');
+  if (!r.list.length) { $('stBody').replaceChildren(el('p', { class: 'empty', text: '這段期間沒有出勤異常 👍' })); return; }
+  const td = (n, bad) => el('td', { class: n && bad ? 'bad' : '', text: String(n) });
+  const W = ['日', '一', '二', '三', '四', '五', '六'];
+  const rows = [];
+  r.list.forEach(x => {
+    const det = el('tr', { hidden: '' }, [el('td', { class: 'det', colspan: '4' },
+      x.items.map(i => el('div', { text: i.date.slice(5) + '（' + W[i.dow] + '）' + i.kind + '：' + i.text })))]);
+    const tr = el('tr', { class: 'emp', title: '點一下看明細' }, [
+      el('td', {}, [el('b', { text: x.name }), el('small', { text: ' ' + x.dept, style: 'color:var(--muted)' })]),
+      td(x.miss, true), td(x.mk, false), td(x.late, true)]);
+    tr.addEventListener('click', () => { det.hidden = !det.hidden; });
+    rows.push(tr, det);
+  });
+  $('stBody').replaceChildren(el('table', { class: 'stat' }, [
+    el('thead', {}, [el('tr', {}, ['員工', '未打卡', '補打卡', '遲到'].map(t => el('th', { text: t })))]),
+    el('tbody', {}, rows)]));
 }
 
 // ---------- 綁定按鈕 ----------
@@ -1758,7 +1828,9 @@ $('btnMkCancel').addEventListener('click', () => { $('mkBox').hidden = true; sho
 $('rulesBtn').addEventListener('click', () => { $('rulesBox').hidden = false; });
 $('rulesClose').addEventListener('click', () => { $('rulesBox').hidden = true; });
 $('rulesBox').addEventListener('click', e => { if (e.target === $('rulesBox')) $('rulesBox').hidden = true; });
-$('btnProxy').addEventListener('click', sendProxy);
+$('stPrev').addEventListener('click', () => loadStats(shiftMonth(stMonth, -1)));
+$('stNext').addEventListener('click', () => loadStats(shiftMonth(stMonth, 1)));
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.go)));
 $('btnRegister').addEventListener('click', sendRegister);
 $('openLeave').addEventListener('click', () => { openLeave(); updateAnnualHint(); });
 $('btnPost').addEventListener('click', sendPost);
@@ -1780,7 +1852,7 @@ $('otStart').addEventListener('input', updateOTHint);
 $('otEnd').addEventListener('input', updateOTHint);
 $('btnLeaveCancel').addEventListener('click', () => { closeLeave(); show('已取消。'); });
 $('lvStartDate').addEventListener('change', () => {
-  if (!$('lvEndDate').value || $('lvEndDate').value < $('lvStartDate').value || $('lvType').value === '生日假') {
+  if (!$('lvEndDate').value || $('lvEndDate').value < $('lvStartDate').value) {
     $('lvEndDate').value = $('lvStartDate').value;
   }
 });
@@ -1794,7 +1866,6 @@ $('btnRefresh').addEventListener('click', async () => {
   setBusy(true); show('重新整理中…'); await loadAdmin(); show('已更新。'); setBusy(false);
 });
 // 員工紀錄
-$('btnRecOpen').addEventListener('click', toggleRec);
 $('btnRecNew').addEventListener('click', () => openRecForm(null));
 $('btnRecCancel').addEventListener('click', () => {
   if (!window.confirm('確定取消嗎？還沒儲存的內容會不見。')) return;
@@ -1810,6 +1881,7 @@ $('rcCat').addEventListener('change', () => {
 });
 $('rcVisible').addEventListener('change', updateRecHints);
 ['rfEmp', 'rfCat', 'rfStatus'].forEach(id => $(id).addEventListener('change', renderRecList));
+setupFolds();
 start();
 </script>
 </body>
