@@ -91,6 +91,18 @@ details summary{cursor:pointer; color:var(--muted); font-size:.9375rem}
 .brush{padding:10px 14px; font-size:1rem; border-radius:10px; color:var(--ink); border:2px solid var(--line)}
 .brush[aria-pressed="true"]{border-color:var(--ink); box-shadow:0 0 0 2px var(--ink) inset}
 .hint{margin:0; color:var(--muted); font-size:.875rem; line-height:1.5}
+.mk-count{font-size:1.125rem; font-weight:700}
+.mk-count.over{color:var(--err)}
+.rule-note{margin:0; padding:10px 12px; border-radius:8px; background:var(--bg); font-size:.9rem; line-height:1.6}
+.proxy-emps{display:flex; flex-wrap:wrap; gap:8px}
+.proxy-emps label{display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border:1px solid var(--line);
+  border-radius:999px; font-size:.95rem; color:var(--ink); margin:0}
+.proxy-emps input{width:auto}
+#rulesBox{position:fixed; inset:0; z-index:999; background:rgba(0,0,0,.45); padding:24px 16px; overflow-y:auto}
+#rulesBox .sheet{max-width:560px; margin:0 auto; background:var(--card); color:var(--ink); border-radius:14px;
+  padding:20px 18px; line-height:1.75; font-size:.98rem}
+#rulesBox h2{margin:0 0 12px; font-size:1.15rem}
+#rulesBox p{margin:0 0 10px}
 .sched-wrap{overflow-x:auto; -webkit-overflow-scrolling:touch; border:1px solid var(--line);
   border-radius:10px; background:var(--card)}
 .sched-wrap table{border-collapse:separate; border-spacing:0; font-size:.875rem; font-variant-numeric:tabular-nums}
@@ -230,6 +242,32 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     <button class="ghost single" id="openOT" hidden>申請加班</button>
     <button class="ghost single" id="openSched">查看班表</button>
   </div>
+  <div class="row" id="empTools2" hidden>
+    <button class="ghost single" id="openMk">補打卡</button>
+    <button class="ghost single" id="rulesBtn">📋 出勤規範</button>
+  </div>
+
+  <section class="box" id="mkBox" hidden>
+    <h2>補打卡申請 <small style="font-weight:400;color:var(--muted)">（只能補今天，主管查證後核准）</small></h2>
+    <label for="mkType">補哪一個</label>
+    <select id="mkType"><option value="上班">上班</option><option value="下班">下班</option></select>
+    <label for="mkTime">實際時間</label>
+    <input type="time" id="mkTime">
+    <label for="mkReason">漏打卡原因</label>
+    <textarea id="mkReason" rows="2" maxlength="200" placeholder="例如：到店後先協助客人，忘記打卡"></textarea>
+    <p class="rule-note" id="mkWarn"></p>
+    <div class="box-actions">
+      <button class="primary" id="btnMk">送出補打卡</button>
+      <button class="ghost" id="btnMkCancel">取消</button>
+    </div>
+  </section>
+
+  <section class="box" id="myMkBox" hidden>
+    <h2>本月漏打卡</h2>
+    <div class="mk-count" id="mkCount"></div>
+    <p class="rule-note">每完成 1 次補打卡，記 1 次漏打卡。每月 <b>2 次內免責</b>；<b>第 3 次起</b>列入績效考核扣分，並調整當月「出勤考核獎金」（扣減後當月實領薪資不低於法定基本工資）。當天沒有補登的，紀錄為未打卡。</p>
+    <ul class="people" id="myMk"></ul>
+  </section>
 
   <section class="sched" id="schedArea" hidden>
     <div class="sched-head">
@@ -273,7 +311,12 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     <p class="hint" id="lvAnnualHint" hidden></p>
     <label for="lvHours">請假時數（以 1 小時為單位）</label>
     <input type="number" id="lvHours" min="1" step="1" inputmode="numeric" placeholder="例如：4">
-    <label for="lvReason">原因（可不填）</label>
+    <div id="lvProofWrap" hidden>
+      <label for="lvProof" id="lvProofLabel">上傳證明</label>
+      <input type="file" id="lvProof" accept="image/*">
+      <p class="hint">可以先送出申請，之後在「我的請假」補上傳；沒有證明無法核准。</p>
+    </div>
+    <label for="lvReason" id="lvReasonLabel">請假原因（必填）</label>
     <textarea id="lvReason" rows="2" maxlength="100" placeholder="例如：家中有事"></textarea>
     <div class="box-actions">
       <button class="primary" id="btnLeave">送出請假申請</button>
@@ -397,6 +440,34 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
       <ul class="people" id="adLeaves"></ul>
     </section>
 
+    <section class="box" style="margin-top:16px">
+      <h2>待審核補打卡</h2>
+      <p class="hint">請調閱監視器確認實際時間，必要時修改「查證時間」再核准。核准後記 1 次漏打卡。</p>
+      <ul class="people" id="adMk"></ul>
+    </section>
+
+    <section class="box" style="margin-top:16px">
+      <h2>本月漏打卡統計 <small id="adMkMonth" style="font-weight:400;color:var(--muted)"></small></h2>
+      <ul class="people" id="adMkSum"></ul>
+    </section>
+
+    <section class="box" style="margin-top:16px">
+      <h2>主管代請假 <small style="font-weight:400;color:var(--muted)">（例如颱風假，送出即核准）</small></h2>
+      <label>員工（可複選）</label>
+      <div class="proxy-emps" id="pxEmps"></div>
+      <label for="pxType">假別</label>
+      <select id="pxType"></select>
+      <label for="pxStartDate">開始</label>
+      <div class="row"><input type="date" id="pxStartDate"><input type="time" id="pxStartTime" aria-label="開始時間"></div>
+      <label for="pxEndDate">結束</label>
+      <div class="row"><input type="date" id="pxEndDate"><input type="time" id="pxEndTime" aria-label="結束時間"></div>
+      <label for="pxHours">時數（以 1 小時為單位）</label>
+      <input type="number" id="pxHours" min="1" step="1" inputmode="numeric">
+      <label for="pxReason">備註</label>
+      <input id="pxReason" maxlength="100" placeholder="例如：桃園市政府公告停班">
+      <button class="primary single" id="btnProxy">替勾選的員工請假</button>
+    </section>
+
     <section class="box" style="margin-top:16px" id="adOTBox" hidden>
       <h2>待審核加班</h2>
       <ul class="people" id="adOTs"></ul>
@@ -432,6 +503,20 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
   <p class="note">打卡時會讀取一次手機位置，用來確認你在打卡地點附近，不會持續追蹤。</p>
 </main>
 
+<div id="rulesBox" hidden>
+  <div class="sheet">
+    <h2>出勤管理與未打卡處理規則</h2>
+    <p><b>一、日常打卡：</b>員工每日上下班應確實打卡。因公出差無法打卡者，應事前報備主管並改以其他方式記錄工時。</p>
+    <p><b>二、漏打卡程序：</b>因故漏打卡者，應於當日填具「出勤補登單」並請主管調閱監視器畫面佐證出勤與退勤時間送至主管簽核，方能完成補打卡程序，但仍會記錄1次漏打卡。</p>
+    <p><b>三、違規懲處：</b>每月漏未打卡且完成補登之免責次數為 2 次。自第 3 次起，視為行政配合度未達標，公司得列入每月績效考核扣分，並調整當月之「出勤考核獎金」；但扣減後之當月實領薪資，不得低於法定基本工資。</p>
+    <p><b>四、無故曠職：</b>若員工未出勤，或未打卡且無正當理由拒不配合補登、無法提出出勤事實證明者，依情節核實認定為曠職。</p>
+    <p><b>五、請假規範：</b>遲到者依實際遲到分鐘數不給付薪資。早退或臨時身體不適請病假者，應依公司請假規定（如：出示就醫收據）於次一工作日內補辦請假手續；除遲到補辦請假外，一般請假原則上以 1 小時為單位。</p>
+    <p><b>六、加班申請：</b>延長工時或休假日出勤須事前申請並經主管核准，否則不予採認。經核准之加班應填寫加班單簽核，工時發給加班費；員工亦可自願選擇換取補休，時數依勞動基準法規定之加成比例計算，限期內未休畢之時數，公司將依法折算薪資補發。</p>
+    <p><b>七、天然災害：</b>若遇颱風等天然災害經政府公告停班，凡未經主管要求且未出勤之同仁，該日原則上不予支薪。</p>
+    <button type="button" class="primary single" id="rulesClose" style="width:100%">我知道了</button>
+  </div>
+</div>
+
 <script>
 const LIFF_ID = '2012275132-U1EqAze0';
 const API_URL = 'https://script.google.com/macros/s/AKfycbxJOtxxXxO3PthM7NziHC-Ac7rLTX7pOrBwypR4ZP1MIqU3LAT_mk99Zh-187otc5FN/exec';
@@ -460,7 +545,7 @@ function show(msg, kind) {
 }
 function setBusy(b) {
   busy = b;
-  document.querySelectorAll('main button').forEach(btn => { btn.disabled = b; });
+  document.querySelectorAll('main button').forEach(btn => { btn.disabled = b || btn.hasAttribute('data-lock'); });
 }
 function el(tag, attrs, children) {
   const n = document.createElement(tag);
@@ -564,6 +649,8 @@ function render(me) {
   renderMyToday(me.today);
   $('lvType').replaceChildren(...(me.leaveTypes || []).map(t => el('option', { value: t, text: t })));
   $('empTools').hidden = false;
+  $('empTools2').hidden = false;
+  loadMk();
   renderMyLeaves(me.leaves);
   renderAnnual(me.annual, me.bdLeave);
   renderBoard(me.board, me.birthdays);
@@ -600,7 +687,8 @@ function renderMyToday(list) {
   if (!list || !list.length) { $('todayBox').hidden = true; return; }
   ul.replaceChildren(...list.map(p => el('li', {}, [
     el('span', { text: p.type + '　' + p.time }),
-    p.result === '外勤' ? el('span', { class: 'tag field', text: '外勤' }) : el('span', { class: 'tag ok', text: '正常' })
+    p.result === '外勤' ? el('span', { class: 'tag field', text: '外勤' })
+      : p.result === '補打卡' ? el('span', { class: 'tag err', text: '補打卡' }) : el('span', { class: 'tag ok', text: '正常' })
   ])));
   $('todayBox').hidden = false;
 }
@@ -761,8 +849,16 @@ function nowHM() {
   return new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
+const LEAVE_PROOF = { '病假': '就醫證明或收據', '喪假': '訃聞' };
+function updateProofUI() {
+  const need = LEAVE_PROOF[$('lvType').value];
+  $('lvProofWrap').hidden = !need;
+  if (need) $('lvProofLabel').textContent = '上傳' + need + '（拍照）';
+  $('lvReasonLabel').textContent = need ? '請假原因（可不填）' : '請假原因（必填）';
+}
 function openLeave() {
-  ['lvStartTime', 'lvEndTime', 'lvHours', 'lvReason'].forEach(id => { $(id).value = ''; });
+  ['lvStartTime', 'lvEndTime', 'lvHours', 'lvReason', 'lvProof'].forEach(id => { $(id).value = ''; });
+  setTimeout(updateProofUI, 0);
   $('lvStartDate').value = todayStr();
   $('lvEndDate').value = todayStr();
   $('leaveBox').hidden = false;
@@ -782,12 +878,22 @@ async function sendLeave() {
   if (!(Number.isInteger(hours) && hours >= 1)) {
     show('請假時數以 1 小時為單位，請填整數。', 'err'); $('lvHours').focus(); return;
   }
+  const needProof = LEAVE_PROOF[$('lvType').value];
+  if (!needProof && !v('lvReason')) { show('請填寫請假原因。', 'err'); $('lvReason').focus(); return; }
   setBusy(true);
   show('正在送出請假申請…');
   try {
+    let proof = '';
+    const file = needProof && $('lvProof').files[0];
+    if (file) {
+      show('正在上傳' + needProof + '…');
+      const up = await api({ action: 'leave_upload', data: await shrink(file) });
+      if (!up.ok) { show(up.message || '照片上傳失敗，請再試一次。', 'err'); setBusy(false); return; }
+      proof = up.url;
+    }
     const r = await api({ action: 'leave_apply', leaveType: $('lvType').value,
       startDate: v('lvStartDate'), startTime: v('lvStartTime'),
-      endDate: v('lvEndDate'), endTime: v('lvEndTime'), hours: hours, reason: v('lvReason') });
+      endDate: v('lvEndDate'), endTime: v('lvEndTime'), hours: hours, reason: v('lvReason'), proof: proof });
     show(r.message, r.ok ? 'ok' : 'err');
     if (r.ok) { closeLeave(); renderMyLeaves(r.leaves); renderAnnual(r.annual, r.bdLeave); if (isAdmin) loadAdmin(); }
   } catch (e) { show('送出失敗，請確認網路後再試一次。', 'err'); }
@@ -801,11 +907,33 @@ function renderMyLeaves(list) {
     el('span', { class: 'tag ' + (STATUS_TAG[l.status] || 'absent'), text: l.status }),
     el('div', { class: 'times' }, [
       el('span', { text: l.start + ' ～ ' + l.end }),
+      l.proofNeed ? (l.proof ? el('span', { text: '✅ 已上傳' + l.proofNeed })
+                             : el('span', { class: 'tag err', text: '待補證明' })) : null,
+      l.status === '待審核' && l.proofNeed && !l.proof
+        ? el('button', { class: 'primary small-btn', text: '補上傳' + l.proofNeed, onclick: () => pickProof(l) }) : null,
       l.status === '待審核'
         ? el('button', { class: 'ghost small-btn', text: '取消申請', onclick: () => cancelLeave(l) }) : null
     ])
   ])));
   $('myLeavesBox').hidden = false;
+}
+
+function pickProof(l) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = async () => {
+    const file = inp.files[0]; if (!file) return;
+    setBusy(true);
+    show('正在上傳' + l.proofNeed + '…');
+    try {
+      const up = await api({ action: 'leave_upload', data: await shrink(file) });
+      const r = up.ok ? await api({ action: 'leave_proof', id: l.id, url: up.url }) : up;
+      show(r.message, r.ok ? 'ok' : 'err');
+      if (r.ok) { renderMyLeaves(r.leaves); if (isAdmin) loadAdmin(); }
+    } catch (e) { show('上傳失敗，請再試一次。', 'err'); }
+    setBusy(false);
+  };
+  inp.click();
 }
 
 async function cancelLeave(l) {
@@ -1376,6 +1504,8 @@ async function loadAdmin() {
     const r = await api({ action: 'admin' });
     if (!r.ok) { show(r.message, 'err'); return; }
     renderAdmin(r);
+    fillProxy(r.employees);
+    loadMkAdmin();
   } catch (e) {
     show('管理資料讀取失敗，請按「重新整理」。', 'err');
   }
@@ -1401,10 +1531,13 @@ function renderAdmin(r) {
     el('span', { class: 'tag field', text: l.type + ' ' + l.hours + 'h' }),
     el('div', { class: 'times' }, [
       el('span', { text: l.start + ' ～ ' + l.end }),
-      el('span', { text: '原因：' + (l.reason || '—') })
+      el('span', { text: '原因：' + (l.reason || '—') }),
+      l.proofNeed ? (l.proof ? el('button', { class: 'ghost small-btn', text: '📎 查看' + l.proofNeed, onclick: () => openExt(l.proof) })
+                             : el('span', { class: 'tag err', text: '待補證明' })) : null
     ]),
     el('div', { class: 'btns', style: 'grid-column:1 / -1' }, [
-      el('button', { class: 'primary small-btn', text: '同意', onclick: () => decideLeave(l, true) }),
+      (() => { const b = el('button', { class: 'primary small-btn', text: '同意', onclick: () => decideLeave(l, true) });
+               if (l.proofNeed && !l.proof) { b.setAttribute('data-lock', '1'); b.disabled = true; b.title = '還沒上傳證明，不能核准'; } return b; })(),
       el('button', { class: 'ghost small-btn', text: '不同意', onclick: () => decideLeave(l, false) })
     ])
   ])) : [el('li', {}, [el('p', { class: 'empty', text: '目前沒有待審核的請假' })])]));
@@ -1485,11 +1618,151 @@ async function adminAction(action, person) {
   setBusy(false);
 }
 
+// ---------- 補打卡 ----------
+let mk = null;
+async function loadMk() {
+  try {
+    const r = await api({ action: 'mk_me' });
+    if (r.ok) { mk = r; renderMk(); }
+  } catch (e) { /* 補打卡資料讀不到不影響打卡 */ }
+}
+function renderMk() {
+  if (!mk) return;
+  const over = mk.count > mk.free;
+  $('mkCount').textContent = mk.count + ' 次' + (over ? '（已超過 ' + mk.free + ' 次，將調整本月出勤考核獎金）'
+    : mk.count === mk.free ? '（已達免責上限，下一次起調整出勤考核獎金）' : '（每月 ' + mk.free + ' 次內免責）');
+  $('mkCount').className = 'mk-count' + (mk.count >= mk.free ? ' over' : '');
+  const MK_TAG = { '待審核': 'field', '已核准': 'err', '不核准': 'absent', '已取消': 'absent' };
+  $('myMk').replaceChildren(...mk.list.map(x => el('li', {}, [
+    el('span', { class: 'who', text: x.date.slice(5) + ' ' + x.type + ' ' + (x.verified || x.claim) }),
+    el('span', { class: 'tag ' + (MK_TAG[x.status] || 'absent'), text: x.status === '已核准' ? '已補登・記漏打卡' : x.status }),
+    el('div', { class: 'times' }, [
+      el('span', { text: '原因：' + x.reason }),
+      x.status === '待審核' ? el('button', { class: 'ghost small-btn', text: '取消', onclick: () => cancelMk(x) }) : null
+    ])
+  ])));
+  $('myMkBox').hidden = false;
+}
+function openMk() {
+  $('mkTime').value = nowHM(); $('mkReason').value = '';
+  const next = (mk ? mk.count : 0) + (mk ? mk.pending : 0) + 1;
+  $('mkWarn').textContent = '⚠️ 送出並經主管核准後，這會是本月第 ' + next + ' 次漏打卡。' +
+    (next > 2 ? '已超過 2 次，將列入績效考核並調整當月出勤考核獎金。' : next === 2 ? '這是最後 1 次免責，下一次起將調整出勤考核獎金。' : '每月 2 次內免責。');
+  $('mkBox').hidden = false;
+  $('mkBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function sendMk() {
+  const time = $('mkTime').value, reason = $('mkReason').value.trim();
+  if (!time) { show('請填寫實際時間。', 'err'); return; }
+  if (!reason) { show('請填寫漏打卡原因。', 'err'); $('mkReason').focus(); return; }
+  if (!window.confirm($('mkWarn').textContent + '\n\n確定要送出' + $('mkType').value + '補打卡嗎？')) return;
+  setBusy(true);
+  try {
+    const r = await api({ action: 'mk_apply', type: $('mkType').value, time: time, reason: reason, date: todayStr() });
+    show(r.message, r.ok ? 'ok' : 'err');
+    if (r.ok) { $('mkBox').hidden = true; await loadMk(); if (isAdmin) loadMkAdmin(); }
+  } catch (e) { show('送出失敗，請確認網路後再試一次。', 'err'); }
+  setBusy(false);
+}
+async function cancelMk(x) {
+  if (!window.confirm('確定要取消這筆補打卡申請嗎？')) return;
+  setBusy(true);
+  try {
+    const r = await api({ action: 'mk_cancel', id: x.id });
+    show(r.message, r.ok ? 'ok' : 'err');
+    await loadMk(); if (isAdmin) loadMkAdmin();
+  } catch (e) { show('操作失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+async function loadMkAdmin() {
+  try {
+    const r = await api({ action: 'mk_admin' });
+    if (!r.ok) return;
+    $('adMkMonth').textContent = r.month.replace('/', ' 年 ') + ' 月';
+    $('adMk').replaceChildren(...(r.pending.length ? r.pending.map(x => {
+      const inp = el('input', { type: 'time', 'aria-label': '查證時間', style: 'max-width:140px' });
+      inp.value = x.claim;
+      return el('li', {}, [
+        el('span', { class: 'who', text: x.name }, [el('small', { text: x.dept + '・本月已漏打 ' + x.monthCount + ' 次' })]),
+        el('span', { class: 'tag field', text: x.date.slice(5) + ' ' + x.type }),
+        el('div', { class: 'times' }, [el('span', { text: '員工申報 ' + x.claim }), el('span', { text: '原因：' + x.reason })]),
+        el('div', { class: 'times' }, [el('span', { text: '查證時間' }), inp]),
+        el('div', { class: 'btns', style: 'grid-column:1 / -1' }, [
+          el('button', { class: 'primary small-btn', text: '核准', onclick: () => decideMk(x, true, inp.value) }),
+          el('button', { class: 'ghost small-btn', text: '不核准', onclick: () => decideMk(x, false, '') })
+        ])
+      ]);
+    }) : [el('li', {}, [el('p', { class: 'empty', text: '目前沒有待審核的補打卡' })])]));
+    $('adMkSum').replaceChildren(...(r.summary.length ? r.summary.map(x => el('li', {}, [
+      el('span', { class: 'who', text: x.name }, [el('small', { text: x.dept })]),
+      el('span', { class: 'tag ' + (x.count > r.free ? 'err' : 'absent'), text: x.count + ' 次' + (x.count > r.free ? '・調整考核獎金' : '') })
+    ])) : [el('li', {}, [el('p', { class: 'empty', text: '本月還沒有人漏打卡 👍' })])]));
+  } catch (e) { /* 不影響其他管理功能 */ }
+}
+async function decideMk(x, approve, verified) {
+  if (approve && !verified) { show('請填寫查證時間。', 'err'); return; }
+  if (!window.confirm(approve ? '確定核准「' + x.name + '」' + x.type + '補打卡，時間 ' + verified + '？\n核准後記 1 次漏打卡。'
+                              : '確定不核准？這天的' + x.type + '將視為未打卡。')) return;
+  setBusy(true);
+  try {
+    const r = await api({ action: 'mk_decide', id: x.id, approve: approve, verified: verified });
+    show(r.message, r.ok ? 'ok' : 'err');
+    await loadAdmin();
+  } catch (e) { show('操作失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+
+// ---------- 主管代請假 ----------
+const PROXY_BLOCK = ['特休', '生日假'];
+let proxyFilled = false;
+function fillProxy(employees) {
+  const keep = {};
+  document.querySelectorAll('#pxEmps input:checked').forEach(c => { keep[c.value] = true; });
+  $('pxEmps').replaceChildren(...(employees || []).filter(e => e.status === '在職').map(e => {
+    const c = el('input', { type: 'checkbox', value: e.lineId });
+    c.checked = !!keep[e.lineId];
+    return el('label', {}, [c, el('span', { text: e.name })]);
+  }));
+  if (proxyFilled) return;
+  proxyFilled = true;
+  const types = Array.from($('lvType').options).map(o => o.value).filter(t => PROXY_BLOCK.indexOf(t) < 0);
+  $('pxType').replaceChildren(...types.map(t => el('option', { value: t, text: t })));
+  const typhoon = types.find(t => t.indexOf('颱風') === 0);
+  if (typhoon) $('pxType').value = typhoon;
+  $('pxStartDate').value = $('pxEndDate').value = todayStr();
+  $('pxStartTime').value = '09:30'; $('pxEndTime').value = '19:00'; $('pxHours').value = '8';
+}
+async function sendProxy() {
+  const v = id => $(id).value.trim();
+  const ids = Array.from(document.querySelectorAll('#pxEmps input:checked')).map(c => c.value);
+  const names = Array.from(document.querySelectorAll('#pxEmps input:checked')).map(c => c.nextSibling.textContent);
+  if (!ids.length) { show('請勾選要代請的員工。', 'err'); return; }
+  const hours = Number(v('pxHours'));
+  if (!(Number.isInteger(hours) && hours >= 1)) { show('時數以 1 小時為單位，請填整數。', 'err'); return; }
+  if (!window.confirm('確定替 ' + names.join('、') + ' 請「' + v('pxType') + '」' + hours + ' 小時？\n送出後直接核准。')) return;
+  setBusy(true);
+  try {
+    const r = await api({ action: 'leave_proxy', lineIds: ids, leaveType: v('pxType'),
+      startDate: v('pxStartDate'), startTime: v('pxStartTime'), endDate: v('pxEndDate'), endTime: v('pxEndTime'),
+      hours: hours, reason: v('pxReason') });
+    show(r.message, r.ok ? 'ok' : 'err');
+    if (r.ok) { document.querySelectorAll('#pxEmps input:checked').forEach(c => { c.checked = false; }); $('pxReason').value = ''; }
+  } catch (e) { show('送出失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+
 // ---------- 綁定按鈕 ----------
+$('openMk').addEventListener('click', openMk);
+$('btnMk').addEventListener('click', sendMk);
+$('btnMkCancel').addEventListener('click', () => { $('mkBox').hidden = true; show('已取消。'); });
+$('rulesBtn').addEventListener('click', () => { $('rulesBox').hidden = false; });
+$('rulesClose').addEventListener('click', () => { $('rulesBox').hidden = true; });
+$('rulesBox').addEventListener('click', e => { if (e.target === $('rulesBox')) $('rulesBox').hidden = true; });
+$('btnProxy').addEventListener('click', sendProxy);
 $('btnRegister').addEventListener('click', sendRegister);
 $('openLeave').addEventListener('click', () => { openLeave(); updateAnnualHint(); });
 $('btnPost').addEventListener('click', sendPost);
-$('lvType').addEventListener('change', updateAnnualHint);
+$('lvType').addEventListener('change', () => { updateAnnualHint(); updateProofUI(); });
 $('openSched').addEventListener('click', () => openSched());
 $('schPrev').addEventListener('click', () => openSched(monthStr(-1)));
 $('schNext').addEventListener('click', () => openSched(monthStr(1)));
