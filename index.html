@@ -176,6 +176,8 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
 .fold > h2::after{content:'收起 ▲'; font-size:.8125rem; font-weight:400; color:var(--muted); white-space:nowrap}
 .fold.closed > h2::after{content:'展開 ▼'}
 .fold.closed > :not(h2){display:none !important}
+.lv-hours{margin:0; padding:10px 12px; border-radius:8px; background:var(--bg); font-weight:700; font-size:1.0625rem}
+.lv-hours.bad{color:var(--err)}
 .rv-list:empty{display:none}
 .rv-list + .rv-list:not(:empty){border-top:1px solid var(--line)}
 .fold .cnt{font-weight:400; color:var(--muted); font-size:.9375rem; margin-left:4px}
@@ -352,8 +354,8 @@ body.recmode main{max-width:1100px}
       <input type="time" id="lvEndTime" aria-label="結束時間">
     </div>
     <p class="hint" id="lvAnnualHint" hidden></p>
-    <label for="lvHours">請假時數（以 1 小時為單位）</label>
-    <input type="number" id="lvHours" min="1" step="1" inputmode="numeric" placeholder="例如：4">
+    <p class="lv-hours" id="lvHoursShow">請假時數：—</p>
+    <p class="hint">時數由系統自動計算，已扣除休息時間（一～六 12:30～13:30、17:30～18:00；日 13:30～14:00），休假日不算。請假以 1 小時為單位，不是整數小時不能送出。</p>
     <div id="lvProofWrap" hidden>
       <label for="lvProof" id="lvProofLabel">上傳證明</label>
       <input type="file" id="lvProof" accept="image/*">
@@ -718,6 +720,7 @@ function render(me) {
   renderMyRecords(me.records);
   $('openOT').hidden = !me.ot;   // 後台還沒更新 v14 時不顯示
   renderMyOT(me.ot);
+  work = me.work || null;
   show((me.records || []).some(x => x.needConfirm && !x.confirmed)
     ? '你有需要確認的紀錄，請看最上方。' : '請選擇上班或下班打卡。');
   if (emp.role === '管理員') {
@@ -899,6 +902,45 @@ function nowHM() {
   return new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
+// ---------- 請假／加班時數（扣除休息時間，和後台同一套規則）----------
+let work = null;
+const hm = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const dowOf = d => new Date(d.replace(/\//g, '-') + 'T00:00:00Z').getUTCDay();
+function dayRule(dow) {
+  return work ? (dow === 0 ? work.sunday : work.weekday)
+    : (dow === 0 ? { start: '10:00', end: '18:30', breaks: [['13:30', '14:00']] }
+                 : { start: '09:30', end: '19:00', breaks: [['12:30', '13:30'], ['17:30', '18:00']] });
+}
+function minusBreaks(dow, a, b) {
+  let m = Math.max(0, b - a);
+  dayRule(dow).breaks.forEach(br => { m -= Math.max(0, Math.min(b, hm(br[1])) - Math.max(a, hm(br[0]))); });
+  return m;
+}
+function leaveHours() {
+  const sd = $('lvStartDate').value, st = $('lvStartTime').value, ed = $('lvEndDate').value, et = $('lvEndTime').value;
+  if (!sd || !st || !ed || !et || ed + et <= sd + st) return null;
+  const off = (work && work.offDays) || [];
+  let mins = 0;
+  const d = new Date(sd + 'T00:00:00Z'), last = new Date(ed + 'T00:00:00Z');
+  for (let i = 0; d <= last && i < 400; i++, d.setUTCDate(d.getUTCDate() + 1)) {
+    const ds = d.toISOString().slice(0, 10), key = ds.replace(/-/g, '/');
+    if (off.indexOf(key) >= 0) continue;
+    const r = dayRule(d.getUTCDay());
+    const a = Math.max(hm(r.start), ds === sd ? hm(st) : 0);
+    const b = Math.min(hm(r.end), ds === ed ? hm(et) : 24 * 60);
+    if (b > a) mins += minusBreaks(d.getUTCDay(), a, b);
+  }
+  return Math.round(mins / 60 * 100) / 100;
+}
+function updateLeaveHours() {
+  const h = leaveHours(), box = $('lvHoursShow');
+  box.className = 'lv-hours' + (h !== null && (!h || !Number.isInteger(h)) ? ' bad' : '');
+  box.textContent = h === null ? '請假時數：—（請選開始和結束時間）'
+    : !h ? '請假時數：0 小時（這段時間不是上班時間）'
+    : Number.isInteger(h) ? '請假時數：' + h + ' 小時'
+    : '請假時數：' + h + ' 小時 ⚠️ 不是整數小時，請調整時間';
+}
+
 const LEAVE_PROOF = { '病假': '就醫證明或收據', '喪假': '訃聞' };
 function updateProofUI() {
   const need = LEAVE_PROOF[$('lvType').value];
@@ -907,7 +949,8 @@ function updateProofUI() {
   $('lvReasonLabel').textContent = need ? '請假原因（可不填）' : '請假原因（必填）';
 }
 function openLeave() {
-  ['lvStartTime', 'lvEndTime', 'lvHours', 'lvReason', 'lvProof'].forEach(id => { $(id).value = ''; });
+  ['lvStartTime', 'lvEndTime', 'lvReason', 'lvProof'].forEach(id => { $(id).value = ''; });
+  setTimeout(updateLeaveHours, 0);
   setTimeout(updateProofUI, 0);
   $('lvStartDate').value = todayStr();
   $('lvEndDate').value = todayStr();
@@ -924,9 +967,10 @@ async function sendLeave() {
   if (v('lvEndDate') + v('lvEndTime') <= v('lvStartDate') + v('lvStartTime')) {
     show('結束時間要晚於開始時間。', 'err'); return;
   }
-  const hours = Number(v('lvHours'));
-  if (!(Number.isInteger(hours) && hours >= 1)) {
-    show('請假時數以 1 小時為單位，請填整數。', 'err'); $('lvHours').focus(); return;
+  const hours = leaveHours();
+  if (!hours) { show('這段時間沒有上班時數（休息時間、休假日不算），請確認開始和結束時間。', 'err'); return; }
+  if (!Number.isInteger(hours)) {
+    show('請假以 1 小時為單位。這段時間扣掉休息時間是 ' + hours + ' 小時，請調整開始或結束時間。', 'err'); return;
   }
   const needProof = LEAVE_PROOF[$('lvType').value];
   if (!needProof && !v('lvReason')) { show('請填寫請假原因。', 'err'); $('lvReason').focus(); return; }
@@ -1011,14 +1055,14 @@ async function decideLeave(l, approve) {
 // ---------- 加班 ----------
 let otStep = 0.5;
 function otHours() {
-  const a = $('otStart').value, b = $('otEnd').value;
-  if (!a || !b || b <= a) return 0;
-  const m = (Number(b.slice(0, 2)) * 60 + Number(b.slice(3))) - (Number(a.slice(0, 2)) * 60 + Number(a.slice(3)));
+  const a = $('otStart').value, b = $('otEnd').value, d = $('otDate').value;
+  if (!a || !b || !d || b <= a) return 0;
+  const m = minusBreaks(dowOf(d), hm(a), hm(b));   // 扣掉休息時間
   return Math.floor(m / 60 / otStep) * otStep;
 }
 function updateOTHint() {
   const h = otHours();
-  $('otHint').textContent = '加班時數：' + (h ? h + ' 小時（核准後可補休）' : '—');
+  $('otHint').textContent = '加班時數：' + (h ? h + ' 小時（已扣除休息時間，核准後可補休）' : '—');
 }
 function openOT() {
   ['otStart', 'otEnd', 'otReason'].forEach(id => { $(id).value = ''; });
@@ -1850,11 +1894,14 @@ $('btnOT').addEventListener('click', sendOT);
 $('btnOTCancel').addEventListener('click', () => { closeOT(); show('已取消。'); });
 $('otStart').addEventListener('input', updateOTHint);
 $('otEnd').addEventListener('input', updateOTHint);
+$('otDate').addEventListener('change', updateOTHint);
+['lvStartDate', 'lvStartTime', 'lvEndDate', 'lvEndTime'].forEach(id => $(id).addEventListener('input', updateLeaveHours));
 $('btnLeaveCancel').addEventListener('click', () => { closeLeave(); show('已取消。'); });
 $('lvStartDate').addEventListener('change', () => {
   if (!$('lvEndDate').value || $('lvEndDate').value < $('lvStartDate').value) {
     $('lvEndDate').value = $('lvStartDate').value;
   }
+  updateLeaveHours();
 });
 $('btnIn').addEventListener('click', () => punch('上班'));
 $('btnOut').addEventListener('click', () => punch('下班'));
