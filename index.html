@@ -225,8 +225,9 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     <div id="annualBody"></div>
   </section>
 
-  <div class="row" id="empTools" hidden>
+  <div class="row" id="empTools" hidden style="grid-template-columns:1fr 1fr 1fr">
     <button class="ghost single" id="openLeave">申請請假</button>
+    <button class="ghost single" id="openOT" hidden>申請加班</button>
     <button class="ghost single" id="openSched">查看班表</button>
   </div>
 
@@ -283,6 +284,29 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
   <section class="box" id="myLeavesBox" hidden>
     <h2>我的請假</h2>
     <ul class="people" id="myLeaves"></ul>
+  </section>
+
+  <section class="box" id="otBox" hidden>
+    <h2>申請加班 <small style="font-weight:400;color:var(--muted)">（要在加班開始前申請，一律補休）</small></h2>
+    <label for="otDate">日期</label>
+    <input type="date" id="otDate">
+    <label for="otStart">時間</label>
+    <div class="row">
+      <input type="time" id="otStart" aria-label="開始時間">
+      <input type="time" id="otEnd" aria-label="結束時間">
+    </div>
+    <p class="hint" id="otHint">加班時數：—</p>
+    <label for="otReason">加班原因</label>
+    <textarea id="otReason" rows="2" maxlength="100" placeholder="例如：客戶 19:30 交車"></textarea>
+    <div class="box-actions">
+      <button class="primary" id="btnOT">送出加班申請</button>
+      <button class="ghost" id="btnOTCancel">取消</button>
+    </div>
+  </section>
+
+  <section class="box" id="myOTBox" hidden>
+    <h2>我的加班 <small style="font-weight:400;color:var(--muted)" id="otTotal"></small></h2>
+    <ul class="people" id="myOTs"></ul>
   </section>
 
   <section class="box" id="myRecBox" hidden>
@@ -371,6 +395,11 @@ td.dirty{outline:2px dashed var(--in); outline-offset:-3px}
     <section class="box" style="margin-top:16px">
       <h2>待審核請假</h2>
       <ul class="people" id="adLeaves"></ul>
+    </section>
+
+    <section class="box" style="margin-top:16px" id="adOTBox" hidden>
+      <h2>待審核加班</h2>
+      <ul class="people" id="adOTs"></ul>
     </section>
 
     <section class="box" style="margin-top:16px">
@@ -539,6 +568,8 @@ function render(me) {
   renderAnnual(me.annual, me.bdLeave);
   renderBoard(me.board, me.birthdays);
   renderMyRecords(me.records);
+  $('openOT').hidden = !me.ot;   // 後台還沒更新 v14 時不顯示
+  renderMyOT(me.ot);
   show((me.records || []).some(x => x.needConfirm && !x.confirmed)
     ? '你有需要確認的紀錄，請看最上方。' : '請選擇上班或下班打卡。');
   if (emp.role === '管理員') {
@@ -793,6 +824,82 @@ async function decideLeave(l, approve) {
   setBusy(true);
   try {
     const r = await api({ action: 'leave_decide', id: l.id, approve: approve });
+    show(r.message, r.ok ? 'ok' : 'err');
+    await loadAdmin();
+  } catch (e) { show('操作失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+
+// ---------- 加班 ----------
+let otStep = 0.5;
+function otHours() {
+  const a = $('otStart').value, b = $('otEnd').value;
+  if (!a || !b || b <= a) return 0;
+  const m = (Number(b.slice(0, 2)) * 60 + Number(b.slice(3))) - (Number(a.slice(0, 2)) * 60 + Number(a.slice(3)));
+  return Math.floor(m / 60 / otStep) * otStep;
+}
+function updateOTHint() {
+  const h = otHours();
+  $('otHint').textContent = '加班時數：' + (h ? h + ' 小時（核准後可補休）' : '—');
+}
+function openOT() {
+  ['otStart', 'otEnd', 'otReason'].forEach(id => { $(id).value = ''; });
+  $('otDate').value = todayStr();
+  updateOTHint();
+  $('otBox').hidden = false;
+  $('openOT').hidden = true;
+}
+function closeOT() { $('otBox').hidden = true; $('openOT').hidden = false; }
+
+async function sendOT() {
+  const v = id => $(id).value.trim();
+  if (!v('otDate') || !v('otStart') || !v('otEnd')) { show('請填寫加班日期和開始、結束時間。', 'err'); return; }
+  if (v('otEnd') <= v('otStart')) { show('結束時間要晚於開始時間。', 'err'); return; }
+  if (!otHours()) { show('加班至少 ' + otStep + ' 小時。', 'err'); return; }
+  if (!v('otReason')) { show('請填寫加班原因。', 'err'); $('otReason').focus(); return; }
+  setBusy(true);
+  show('正在送出加班申請…');
+  try {
+    const r = await api({ action: 'ot_apply', date: v('otDate'), start: v('otStart'), end: v('otEnd'), reason: v('otReason') });
+    show(r.message, r.ok ? 'ok' : 'err');
+    if (r.ok) { closeOT(); renderMyOT(r.ot); if (isAdmin) loadAdmin(); }
+  } catch (e) { show('送出失敗，請確認網路後再試一次。', 'err'); }
+  setBusy(false);
+}
+
+function renderMyOT(ot) {
+  if (!ot) { $('myOTBox').hidden = true; return; }
+  otStep = ot.step || 0.5;
+  $('otTotal').textContent = ot.approvedHours ? '（今年已核准 ' + ot.approvedHours + ' 小時，可補休）' : '';
+  if (!ot.list.length) { $('myOTBox').hidden = true; return; }
+  $('myOTs').replaceChildren(...ot.list.map(o => el('li', {}, [
+    el('span', { class: 'who', text: o.date + ' 加班 ' + o.hours + ' 小時' }),
+    el('span', { class: 'tag ' + (STATUS_TAG[o.status] || 'absent'), text: o.status }),
+    el('div', { class: 'times' }, [
+      el('span', { text: o.start + ' ～ ' + o.end + '・' + o.reason }),
+      o.status === '待審核'
+        ? el('button', { class: 'ghost small-btn', text: '取消申請', onclick: () => cancelOT(o) }) : null
+    ])
+  ])));
+  $('myOTBox').hidden = false;
+}
+
+async function cancelOT(o) {
+  if (!window.confirm('確定要取消 ' + o.date + ' 的加班申請嗎？')) return;
+  setBusy(true);
+  try {
+    const r = await api({ action: 'ot_cancel', id: o.id });
+    show(r.message, r.ok ? 'ok' : 'err');
+    if (r.ok) { renderMyOT(r.ot); if (isAdmin) loadAdmin(); }
+  } catch (e) { show('操作失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+
+async function decideOT(o, approve) {
+  if (!window.confirm('確定' + (approve ? '同意' : '不同意') + '「' + o.name + '」' + o.date + ' 加班 ' + o.hours + ' 小時嗎？')) return;
+  setBusy(true);
+  try {
+    const r = await api({ action: 'ot_decide', id: o.id, approve: approve });
     show(r.message, r.ok ? 'ok' : 'err');
     await loadAdmin();
   } catch (e) { show('操作失敗，請再試一次。', 'err'); }
@@ -1302,6 +1409,20 @@ function renderAdmin(r) {
     ])
   ])) : [el('li', {}, [el('p', { class: 'empty', text: '目前沒有待審核的請假' })])]));
 
+  $('adOTBox').hidden = !r.otPending;
+  if (r.otPending) $('adOTs').replaceChildren(...(r.otPending.length ? r.otPending.map(o => el('li', {}, [
+    el('span', { class: 'who', text: o.name }, [el('small', { text: o.dept })]),
+    el('span', { class: 'tag field', text: '加班 ' + o.hours + 'h' }),
+    el('div', { class: 'times' }, [
+      el('span', { text: o.date + '　' + o.start + ' ～ ' + o.end + '（補休）' }),
+      el('span', { text: '原因：' + (o.reason || '—') })
+    ]),
+    el('div', { class: 'btns', style: 'grid-column:1 / -1' }, [
+      el('button', { class: 'primary small-btn', text: '同意', onclick: () => decideOT(o, true) }),
+      el('button', { class: 'ghost small-btn', text: '不同意', onclick: () => decideOT(o, false) })
+    ])
+  ])) : [el('li', {}, [el('p', { class: 'empty', text: '目前沒有待審核的加班' })])]));
+
   $('adPending').replaceChildren(...(r.pending.length ? r.pending.map(p => el('li', {}, [
     el('span', { class: 'who', text: p.name }, [el('small', { text: p.dept })]),
     el('div', { class: 'btns' }, [
@@ -1379,6 +1500,11 @@ $('schDiscard').addEventListener('click', () => {
   dirty = {}; dirtyNotes = {}; renderSched(); updateSaveBar(); show('已放棄變更。');
 });
 $('btnLeave').addEventListener('click', sendLeave);
+$('openOT').addEventListener('click', openOT);
+$('btnOT').addEventListener('click', sendOT);
+$('btnOTCancel').addEventListener('click', () => { closeOT(); show('已取消。'); });
+$('otStart').addEventListener('input', updateOTHint);
+$('otEnd').addEventListener('input', updateOTHint);
 $('btnLeaveCancel').addEventListener('click', () => { closeLeave(); show('已取消。'); });
 $('lvStartDate').addEventListener('change', () => {
   if (!$('lvEndDate').value || $('lvEndDate').value < $('lvStartDate').value || $('lvType').value === '生日假') {
