@@ -37,6 +37,10 @@ textarea{min-height:60px}
 .code b{display:block;font-size:15px}.code span{font-size:12px;color:var(--mut)}
 .code i{display:block;font-style:normal;font-size:12px;line-height:1.3;margin:2px 0}
 .code.on{background:var(--navy);border-color:var(--navy);color:#fff}.code.on span{color:#C9D3E2}
+.grid.g2{grid-template-columns:repeat(2,1fr)}.code .pz{font-size:17px;font-weight:600;color:var(--navy)}.code.on .pz{color:#fff}
+.seg.sub{margin-top:8px;border-color:var(--line)}.seg.sub button{font-size:14px;padding:7px 4px}
+.chip small{color:var(--mut);margin-left:3px}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #EEF0F3}.kv span{color:var(--mut);flex:none}.kv b{text-align:right}
 .item{display:flex;gap:6px;align-items:center;margin-top:7px}
 .item .nm{flex:2;font-size:14px}.item input{flex:1;min-width:0}
 .x{flex:none;border:0;background:#F1F2F4;color:var(--mut);width:34px;height:34px;border-radius:8px;font-size:18px}
@@ -107,6 +111,7 @@ let B = null, TAB = '', F = null, BILL = { sel: {} };
 /* ---------- 共用 ---------- */
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const who = n => esc(B && B.nick && B.nick[n] || n);   // 顯示名稱（設定分頁「顯示名稱」），存檔仍用本名
 const money = n => n === '' || n == null ? '—' : '$' + Number(n).toLocaleString();
 const r2 = n => Math.round(n * 100) / 100;
 const thisMonth = () => B.today.slice(0, 7);
@@ -145,67 +150,79 @@ async function boot() {
     }
     $('who').textContent = '讀取資料中…';
     B = await call('init');
-    $('who').textContent = B.me.name + '・' + B.me.dept;
+    $('who').textContent = (B.nick[B.me.name] || B.me.name) + '・' + B.me.dept;
     newForm();
-    go(B.me.isTech ? 'new' : (B.me.isReviewer && B.pending ? 'review' : (B.me.isAdmin ? 'bill' : 'list')));
+    go(B.me.isOut || B.me.isTech || !(B.me.isAdmin || B.me.isReviewer) ? 'new' : (B.me.isReviewer && B.pending ? 'review' : (B.me.isAdmin ? 'bill' : 'list')));
   } catch (e) { fatal(e.message); }
 }
 
 function tabs() {
   const t = [];
-  if (B.me.isTech || B.me.isAdmin) t.push(['new', '登記']);
+  t.push(['new', '登記']);
   t.push(['list', '紀錄']);
   if (B.me.isReviewer) t.push(['review', '審核']);
   if (B.me.isAdmin) t.push(['bill', '帳務']);
-  t.push(['stats', '統計']);
+  if (B.me.isOut) t.push(['outs', '我的收入']);
+  if (B.me.isAdmin) t.push(['outs', '外包月結']);
+  if (B.me.isAdmin || B.me.isTech) t.push(['stats', '統計']);
   $('tabs').innerHTML = t.map(([k, n]) => '<button class="' + (TAB === k ? 'on' : '') + '" onclick="go(\'' + k + '\')">' + n +
     (k === 'review' && B.pending ? '<span class="badge">' + B.pending + '</span>' : '') + '</button>').join('');
 }
 function go(tab) {
-  TAB = tab; tabs(); window.scrollTo(0, 0);
-  ({ new: renderForm, list: renderList, review: renderReview, bill: renderBill, stats: renderStats })[tab]();
+  TAB = tab; BILL.sel = {}; batchBar(); tabs(); window.scrollTo(0, 0);
+  ({ new: renderForm, list: renderList, review: renderReview, bill: renderBill, outs: renderOuts, stats: renderStats })[tab]();
 }
 
 /* ---------- 登記表單 ---------- */
 function newForm() {
-  F = { id: null, date: B.today, ctype: '公司車', vehicleId: '', vq: '', cname: '', plate: '', model: '', phone: '', amount: '',
-    code: '', addons: [], techs: B.me.isTech ? [B.me.name] : (B.techs.length === 1 ? [B.techs[0]] : []), alloc: {}, manual: false,
-    photos: [], note: '', signNow: false, sign: null, addingPeer: false };
-  autoSplit();
+  F = { id: null, date: B.today, ctype: '公司車', vehicleId: '', vq: '', cname: '', plate: '', model: '', phone: '',
+    tier: '', code: '', addons: [], techs: [B.me.isOut ? B.me.name : (B.outs[0] || B.staff[0] || '')],
+    photos: [], note: '', signNow: false, sign: null, addingPeer: false, locked: false, lockTechs: false, old: null };
 }
 const codeName = code => { const c = B.codes.find(x => x.code === code); return c && c.note ? code + ' ' + c.note : code; };
-const baseOf = () => { const c = B.codes.find(x => x.code === F.code); return c ? c.points : 0; };
-const extraOf = () => r2(F.addons.reduce((s, a) => s + (parseFloat(a.points) || 0), 0));
-const totalOf = () => r2(baseOf() + extraOf());
-const allocSum = () => r2(F.techs.reduce((s, n) => s + (parseFloat(F.alloc[n]) || 0), 0));
-function autoSplit() {
-  if (F.manual || !F.techs.length) return;
-  const tot = totalOf(), n = F.techs.length, each = Math.floor(tot / n * 2) / 2;
-  F.techs.forEach((t, i) => F.alloc[t] = i === 0 ? r2(tot - each * (n - 1)) : each);
-}
+const kind = () => F.ctype === '客戶' ? 'retail' : 'peer';
+const jobName = r => r.money ? r.itemName + (r.tier ? '・' + r.tier : '') : codeName(r.code);
+const priceOf = (it, tier) => it[kind()][tier] || 0;
+const baseOf = () => { const it = B.prices.find(x => x.code === F.code); return it && F.tier ? priceOf(it, F.tier) : 0; };
+const extraOf = () => Math.round(F.addons.reduce((s, a) => s + (parseFloat(a.points) || 0), 0));
+const totalOf = () => baseOf() + extraOf();
 
 function renderForm() {
-  const v = $('view');
+  const v = $('view'), own = F.ctype !== '客戶';
   let h = '';
   if (F.id) h += '<div class="card" style="background:#FFF6E5"><b>修改紀錄</b><br><span class="mut">改好後按最下方「儲存修改」' +
     (F.ctype === '公司車' ? '，公司車修改後會重新送審' : '') + '</span><br><button class="btn sm sec" style="margin-top:6px" onclick="newForm();renderForm()">取消修改</button></div>';
   h += '<div class="card"><h3>基本資料</h3><label class="f">施工日期</label><input type="date" value="' + F.date + '" onchange="F.date=this.value">' +
-    '<label class="f">客戶類別</label><div class="seg">' + ['公司車', '同行', '客戶'].map(t =>
-      '<button class="' + (F.ctype === t ? 'on' : '') + '" onclick="setType(\'' + t + '\')">' + t + '</button>').join('') + '</div>' +
-    '<div id="who-area">' + whoArea() + '</div></div>';
+    '<label class="f">客戶類別</label>';
+  if (F.locked) h += '<b>' + (own ? (F.ctype === '公司車' ? '同行・公司庫存車' : '同行') : '一般客') + '</b>';
+  else {
+    h += '<div class="seg"><button class="' + (own ? 'on' : '') + '" onclick="setType(\'公司車\')">同行</button><button class="' + (own ? '' : 'on') + '" onclick="setType(\'客戶\')">一般客</button></div>';
+    if (own) h += '<div class="seg sub"><button class="' + (F.ctype === '公司車' ? 'on' : '') + '" onclick="setType(\'公司車\')">公司庫存車</button>' +
+      '<button class="' + (F.ctype === '同行' ? 'on' : '') + '" onclick="setType(\'同行\')">其他同行的車</button></div>';
+  }
+  h += '<div id="who-area">' + whoArea() + '</div></div>';
 
-  h += '<div class="card"><h3>施作代碼</h3><div class="grid">' + B.codes.map(c =>
-      '<button class="code ' + (F.code === c.code ? 'on' : '') + '" onclick="setCode(\'' + c.code + '\')"><b>' + esc(c.code) + '</b>' + (c.note ? '<i>' + esc(c.note) + '</i>' : '') + '<span>' + c.points + ' 點</span></button>').join('') +
-    '<button class="code ' + (F.code === '無' ? 'on' : '') + '" onclick="setCode(\'無\')"><b>無</b><span>只有加費</span></button></div></div>';
+  if (F.locked) {
+    const r = F.old;
+    h += '<div class="card"><h3>施作與金額</h3><p style="margin:0">' + esc(jobName(r)) + (r.addons.length ? '　加費：' + r.addons.map(a => esc(a.item)).join('、') : '') + '</p>' +
+      '<p class="mut">' + (r.money ? '送出後不能改項目和金額。登記錯了請作廢重登，或請 Yvonne 修改。' : '這是舊制點數紀錄，點數維持不變。') + '</p></div>';
+  } else {
+    h += '<div class="card"><h3>車型大小</h3><div class="seg">' + B.tiers.map(t =>
+        '<button class="' + (F.tier === t ? 'on' : '') + '" onclick="F.tier=\'' + t + '\';renderForm()">' + esc(t) + '</button>').join('') + '</div></div>';
+    h += '<div class="card"><h3>施作項目 <span class="mut">' + (own ? '同行價' : '一般價') + '</span></h3><div class="grid g2">' + B.prices.map(c => {
+        const p = F.tier ? priceOf(c, F.tier) : 0;
+        return '<button class="code ' + (F.code === c.code ? 'on' : '') + '" onclick="setCode(' + esc(JSON.stringify(c.code)) + ')"><b>' + esc(c.name) + '</b><span class="pz">' +
+          (p ? money(p) + (!own && c.from ? ' 起' : '') : '—') + '</span></button>'; }).join('') +
+      '<button class="code ' + (F.code === '無' ? 'on' : '') + '" onclick="setCode(\'無\')"><b>只做加費項目</b><span>局部護理</span></button></div>' +
+      (F.tier ? '' : '<p class="mut">先選車型大小，就會帶出價格</p>') + '</div>';
+    const ex = B.extras.filter(a => a[kind()] != null);
+    h += '<div class="card"><h3>加費項目</h3><div class="chips">' + ex.map(a =>
+        '<button class="chip" onclick="addAddon(' + esc(JSON.stringify(a.item)) + ')">＋' + esc(a.item) + '<small>' + (a[kind()] ? money(a[kind()]) : '填金額') + '</small></button>').join('') +
+      '<button class="chip add" onclick="addAddon(\'\')">＋其他</button></div>' + (ex.some(a => a.unit) ? '<div class="mut" style="margin-top:6px">單座項目點幾次就加幾座</div>' : '') +
+      '<div id="addons">' + addonRows() + '</div><div class="sum" id="sum">' + sumHtml() + '</div></div>';
+  }
 
-  h += '<div class="card"><h3>加費／特殊項目</h3><div class="chips">' + B.addons.map(a =>
-      '<button class="chip" onclick="addAddon(' + esc(JSON.stringify(a)) + ')">＋' + esc(a) + '</button>').join('') +
-    '<button class="chip add" onclick="addAddon(\'\')">＋其他</button></div><div id="addons">' + addonRows() + '</div>' +
-    '<div class="sum" id="sum">' + sumHtml() + '</div></div>';
-
-  h += '<div class="card"><h3>施工技師與點數分配</h3><div class="chips">' + B.techs.concat(F.techs.filter(n => B.techs.indexOf(n) < 0)).map(t =>
-      '<button class="chip ' + (F.techs.indexOf(t) >= 0 ? 'on' : '') + '" onclick="toggleTech(' + esc(JSON.stringify(t)) + ')">' + esc(t) + '</button>').join('') +
-    '</div><div id="alloc">' + allocRows() + '</div></div>';
+  h += '<div class="card"><h3>施工師傅</h3>' + techArea() + '</div>';
 
   h += '<div class="card"><h3>照片（選填，最多 3 張）</h3><input type="file" accept="image/*" multiple onchange="addPhotos(this)">' +
     '<div class="thumbs">' + F.photos.map((p, i) => '<div><img src="' + p + '"><button onclick="F.photos.splice(' + i + ',1);renderForm()">×</button></div>').join('') + '</div>' +
@@ -221,10 +238,25 @@ function renderForm() {
       : '<p class="mut">把手機交給客戶，請他填姓名並簽名。</p><button class="btn sec" onclick="signForForm()">開啟簽名板</button>';
     else h += '<p class="mut">送出後列為「待簽收」，交車時到「紀錄」頁按「客戶簽收」。</p>';
     h += '</div>';
-  } else h += '<p class="mut" style="margin:0 4px 12px">公司車送出後由 ' + esc('主管／行政') + ' 審核，審核通過就完成品管。</p>';
+  } else h += '<p class="mut" style="margin:0 4px 12px">公司車送出後由主管審核，審核通過就完成品管。</p>';
 
-  h += '<button class="btn" id="submitBtn" onclick="submitForm()">' + (F.id ? '儲存修改' : '送出') + '</button>';
+  h += '<button class="btn" id="submitBtn" onclick="submitForm()">' + (F.id ? '儲存修改' : '下一步：確認內容') + '</button>';
   v.innerHTML = h;
+}
+
+/* 施工師傅：下拉選單，分外包師傅與公司員工，可再新增一位 */
+function techArea() {
+  if (B.me.isOut || F.lockTechs) return '<b>' + F.techs.map(who).join('、') + '</b>';
+  const known = B.outs.concat(B.staff);
+  return F.techs.map((t, i) => {
+    const free = n => n === t || F.techs.indexOf(n) < 0;
+    const opt = n => '<option value="' + esc(n) + '"' + (n === t ? ' selected' : '') + '>' + who(n) + '</option>';
+    return '<div class="item"><select onchange="F.techs[' + i + ']=this.value;renderForm()">' + (t ? '' : '<option value="">請選擇</option>') +
+      '<optgroup label="外包師傅">' + B.outs.filter(free).map(opt).join('') + '</optgroup><optgroup label="公司員工">' + B.staff.filter(free).map(opt).join('') +
+      (t && known.indexOf(t) < 0 ? opt(t) : '') + '</optgroup></select>' +
+      (F.techs.length > 1 ? '<button class="x" onclick="F.techs.splice(' + i + ',1);renderForm()">×</button>' : '') + '</div>'; }).join('') +
+    '<button class="btn sm sec" style="margin-top:10px" onclick="F.techs.push(\'\');renderForm()">＋新增師傅</button>' +
+    (F.techs.length > 1 ? '<span class="mut">　多人一起洗，金額平均分</span>' : '');
 }
 
 function whoArea() {
@@ -232,7 +264,7 @@ function whoArea() {
     if (F.vehicleId) {
       const c = B.vehicles.find(x => x.id === F.vehicleId) || {};
       return '<label class="f">公司車</label><div class="sel"><div><b>' + esc(c.plate) + '</b>　' + esc(c.brand + ' ' + c.model) +
-        '<br><span class="mut">' + esc(c.id) + (c.color ? '・' + esc(c.color) : '') + '・已美容 ' + (c.washes || 0) + ' 次' + (c.sold ? '・已交車' : '') + '</span></div>' +
+        '<br><span class="mut">' + esc(c.id) + (c.color ? '・' + esc(c.color) : '') + (B.me.isOut ? '' : '・已美容 ' + (c.washes || 0) + ' 次') + (c.sold ? '・已交車' : '') + '</span></div>' +
         '<button class="btn sm sec" onclick="F.vehicleId=\'\';refreshWho()">更換</button></div>';
     }
     return '<label class="f">選擇公司車（輸入車牌或車型搜尋）</label><input placeholder="例：BLX 或 C300" value="' + esc(F.vq) + '" oninput="F.vq=this.value;$(\'vl\').innerHTML=vehList()">' +
@@ -251,7 +283,6 @@ function whoArea() {
   }
   h += '<div class="row"><div><label class="f">車型 *</label><input value="' + esc(F.model) + '" oninput="F.model=this.value" placeholder="例：C300"></div>' +
     '<div><label class="f">車牌（選填）</label><input value="' + esc(F.plate) + '" oninput="F.plate=this.value"></div></div>';
-  if (B.me.isAdmin || B.me.isTech) h += '<label class="f">收費金額（選填，可之後由行政填）</label><input type="number" inputmode="numeric" value="' + esc(F.amount) + '" oninput="F.amount=this.value">';
   return h;
 }
 function refreshWho() { $('who-area').innerHTML = whoArea(); }
@@ -262,8 +293,13 @@ function vehList() {
   return list.map(c => '<div onclick="F.vehicleId=\'' + c.id + '\';refreshWho()"><b>' + esc(c.plate) + '</b>　' + esc(c.brand + ' ' + c.model) +
     ' <span class="mut">' + esc(c.color) + (c.washes ? '・美容 ' + c.washes + ' 次' : '') + (c.sold ? '・已交車' : '') + '</span></div>').join('');
 }
-function setType(t) { F.ctype = t; F.cname = ''; F.signNow = false; F.sign = null; renderForm(); }
-function setCode(c) { F.code = c; autoSplit(); renderForm(); }
+function setType(t) {
+  if (t === F.ctype) return;
+  const before = kind(); F.ctype = t; F.cname = ''; F.vehicleId = ''; F.signNow = false; F.sign = null;
+  if (kind() !== before && F.addons.some(a => !a.custom)) { F.addons = F.addons.filter(a => a.custom); toast('價格已切換，請重新點選加費項目'); }
+  renderForm();
+}
+function setCode(c) { F.code = c; renderForm(); }
 async function addPeer(btn) {
   const name = $('newPeer').value.trim();
   if (!name) return toast('請輸入同行名稱');
@@ -279,27 +315,23 @@ function addonRows() {
   return F.addons.map((a, i) => '<div class="item">' + (a.custom
       ? '<input class="nm" placeholder="項目名稱" value="' + esc(a.item) + '" oninput="F.addons[' + i + '].item=this.value">'
       : '<span class="nm">' + esc(a.item) + '</span>') +
-    '<input type="number" inputmode="decimal" step="0.5" placeholder="點數" value="' + esc(a.points) + '" oninput="F.addons[' + i + '].points=this.value;onPts()">' +
+    '<input type="number" inputmode="decimal" placeholder="金額" value="' + esc(a.points) + '" oninput="F.addons[' + i + '].points=this.value;onPts()">' +
     '<button class="x" onclick="F.addons.splice(' + i + ',1);onPts(true)">×</button></div>').join('');
 }
-function addAddon(item) { F.addons.push({ item: item, points: '', custom: !item }); $('addons').innerHTML = addonRows(); const ins = $('addons').querySelectorAll('input'); ins[ins.length - 1].focus(); }
-function sumHtml() { return '<span>基本 ' + baseOf() + ' ＋ 加費 ' + extraOf() + '</span><span>本車總點數 <b>' + totalOf() + '</b></span>'; }
-function onPts(redrawAddons) { autoSplit(); if (redrawAddons) $('addons').innerHTML = addonRows(); $('sum').innerHTML = sumHtml(); $('alloc').innerHTML = allocRows(); }
-
-function toggleTech(t) {
-  const i = F.techs.indexOf(t);
-  if (i >= 0) { F.techs.splice(i, 1); delete F.alloc[t]; } else F.techs.push(t);
-  F.manual = false; autoSplit(); renderForm();
+function addAddon(item) {
+  const ex = B.extras.find(x => x.item === item), p = ex && ex[kind()] || '', had = item && F.addons.find(a => !a.custom && a.item === item);
+  if (had) {
+    if (!ex || !ex.unit) return toast('「' + item + '」已經加了');
+    had.points = (parseFloat(had.points) || 0) + p;
+  } else F.addons.push({ item: item, points: p, custom: !item });
+  onPts(true);
+  if (!p) { const ins = $('addons').querySelectorAll('input'); ins[ins.length - (item ? 1 : 2)].focus(); }
 }
-function allocRows() {
-  if (!F.techs.length) return '<p class="mut">請點選施工技師</p>';
-  const diff = r2(totalOf() - allocSum());
-  return F.techs.map(t => '<div class="item"><span class="nm">' + esc(t) + '</span><input type="number" inputmode="decimal" step="0.5" value="' + esc(F.alloc[t]) +
-      '" oninput="F.alloc[' + esc(JSON.stringify(t)) + ']=this.value;F.manual=true;$(\'adiff\').innerHTML=diffHtml()"><span class="mut" style="flex:none">點</span></div>').join('') +
-    '<div id="adiff" style="margin-top:8px">' + diffHtml() + '</div>' +
-    (F.techs.length > 1 ? '<button class="btn sm sec" style="margin-top:6px" onclick="F.manual=false;autoSplit();$(\'alloc\').innerHTML=allocRows()">平均分配</button>' : '');
+function sumHtml() {
+  return '<span>項目 ' + money(baseOf()) + ' ＋ 加費 ' + money(extraOf()) + (B.me.isOut ? '<br><span class="mut">勞務報酬 ' + money(Math.round(totalOf() * B.ratio)) + '</span>' : '') +
+    '</span><span>合計 <b>' + money(totalOf()) + '</b></span>';
 }
-function diffHtml() { const d = r2(totalOf() - allocSum()); return d === 0 ? '<span class="mut">分配合計 ' + allocSum() + ' 點 ✓</span>' : '<span class="warn">分配合計 ' + allocSum() + ' 點，還差 ' + d + ' 點</span>'; }
+function onPts(redraw) { if (redraw) $('addons').innerHTML = addonRows(); $('sum').innerHTML = sumHtml(); }
 
 async function addPhotos(inp) {
   const files = Array.from(inp.files || []).slice(0, 3 - F.photos.length);
@@ -319,18 +351,40 @@ function shrink(file, max, q) {
 }
 function signForForm() { openSign('客戶簽收', F.cname, s => { F.sign = s; renderForm(); }); }
 
-async function submitForm() {
-  const btn = $('submitBtn');
+function submitForm() {
+  if (F.ctype === '公司車' ? !F.vehicleId : !F.model.trim()) return toast(F.ctype === '公司車' ? '請選擇公司車' : '請填寫車型');
+  if (F.ctype === '同行' && !F.cname) return toast('請選擇同行');
+  if (!F.locked) {
+    if (!F.code) return toast('請選擇施作項目');
+    if (F.code !== '無' && !F.tier) return toast('請選擇車型大小');
+    if (F.addons.some(a => !String(a.item).trim() || !(parseFloat(a.points) > 0))) return toast('加費項目的名稱和金額都要填');
+    if (!totalOf()) return toast('請至少選一個項目');
+  }
+  if (F.techs.some(t => !t)) return toast('請選擇施工師傅');
   if (F.ctype !== '公司車' && !F.keepSign && F.signNow && !F.sign) return toast('請客戶簽名，或改選「交車時再簽」');
+  if (F.id) return doSubmit($('submitBtn'));
+  // 送出前再確認一次，避免忘記改師傅
+  const c = B.vehicles.find(x => x.id === F.vehicleId) || {}, it = B.prices.find(x => x.code === F.code);
+  const kv = (k, v) => '<div class="kv"><span>' + k + '</span><b>' + v + '</b></div>';
+  $('mbox').innerHTML = '<h3 style="margin:0 0 6px;color:var(--navy)">確認後送出</h3>' +
+    kv('客戶', F.ctype === '公司車' ? '公司庫存車' : F.ctype === '同行' ? '同行・' + esc(F.cname) : '一般客' + (F.cname ? '・' + esc(F.cname) : '')) +
+    kv('車輛', F.ctype === '公司車' ? esc(c.plate + ' ' + c.brand + ' ' + c.model) : esc(F.plate + ' ' + F.model)) +
+    kv('項目', (it ? esc(it.name + '・' + F.tier) : '只做加費項目') + F.addons.map(a => '<br>＋' + esc(a.item) + ' ' + money(a.points)).join('')) +
+    kv('金額', '<span style="font-size:20px;color:var(--navy)">' + money(totalOf()) + '</span>') +
+    kv('施工師傅', '<span style="font-size:20px;color:var(--bad)">' + F.techs.map(t => who(t) + (B.outs.indexOf(t) >= 0 ? '（外包）' : '')).join('、') + '</span>') +
+    '<div class="acts"><button class="btn sec" onclick="closeModal()">返回修改</button><button class="btn" onclick="doSubmit(this)">確認送出</button></div>';
+  $('modal').classList.add('on');
+}
+async function doSubmit(btn) {
   busy(btn, true, '送出中…');
   try {
     const r = await call('submit', { id: F.id, date: F.date, ctype: F.ctype, vehicleId: F.vehicleId, cname: F.cname, plate: F.plate,
-      model: F.model, phone: F.phone, amount: F.amount, code: F.code,
-      addons: F.addons.map(a => ({ item: a.item, points: a.points })),
-      alloc: F.techs.map(n => ({ name: n, points: F.alloc[n] })), note: F.note, photos: F.photos,
+      model: F.model, phone: F.phone, tier: F.tier, code: F.code,
+      addons: F.addons.map(a => ({ item: a.item, points: a.points })), techs: F.techs, note: F.note, photos: F.photos,
       sign: F.signNow && !F.keepSign ? F.sign : null });
     const wasEdit = !!F.id;
-    if (F.vehicleId) { const c = B.vehicles.find(x => x.id === F.vehicleId); if (c && !F.id) c.washes = (c.washes || 0) + 1; }
+    if (F.vehicleId && !B.me.isOut) { const c = B.vehicles.find(x => x.id === F.vehicleId); if (c && !F.id) c.washes = (c.washes || 0) + 1; }
+    closeModal();
     toast((wasEdit ? '已儲存修改，' : '已送出，') + (r.status === '待審核' ? '等待審核' : r.status === '待簽收' ? '交車時請客戶簽收' : '已完成'));
     newForm();
     if (wasEdit) go('list'); else renderForm();
@@ -364,6 +418,7 @@ function clearPad() { const cv = $('pad'), ctx = cv.getContext('2d'); ctx.save()
 function closeModal() { $('modal').classList.remove('on'); }
 
 /* ---------- 紀錄 ---------- */
+const OUT_TXT = { '待審核': '待公司審核', '待收款': '待客人付款', '應付': '可請款', '已付師傅': '已付給師傅' };
 let LIST = { month: '', status: '', data: [] };
 async function renderList() {
   if (!LIST.month) LIST.month = thisMonth();
@@ -380,19 +435,22 @@ function recTitle(r) { return r.ctype === '公司車' ? '公司車' : r.ctype ==
 function recCard(r, extra) {
   let h = '<div class="card rec"><div class="hd"><b>' + esc(r.date) + '　' + esc(recTitle(r)) + '</b><span class="st st-' + esc(r.status) + '">' + esc(r.status) + '</span></div>' +
     '<p><b>' + esc(r.plate) + '</b> ' + esc(r.model) + '</p>' +
-    '<p>施作 ' + esc(codeName(r.code)) + (r.code !== '無' ? '（' + r.base + ' 點）' : '') + (r.addons.length ? '　加費：' + r.addons.map(a => esc(a.item) + ' +' + a.points).join('、') : '') + '</p>' +
-    '<p>總點數 <b>' + r.total + '</b>　' + r.alloc.map(a => esc(a.name) + ' ' + a.points).join('、') + '</p>';
+    (r.money ? '<p>' + esc(jobName(r)) + (r.addons.length ? '　加費：' + r.addons.map(a => esc(a.item) + ' ' + money(a.points)).join('、') : '') + '</p>' +
+        '<p>金額 <b>' + money(r.amount) + '</b>　師傅 <b>' + r.alloc.map(a => who(a.name) + (r.outs.indexOf(a.name) >= 0 ? '（外包）' : '')).join('、') + '</b></p>' +
+        (r.outState && r.status !== '作廢' && r.status !== '退回' ? '<p>勞務報酬 <b style="color:var(--ok)">' + money(r.share) + '</b>　<span class="mut">' + esc(OUT_TXT[r.outState]) + '</span></p>' : '')
+      : '<p>施作 ' + esc(codeName(r.code)) + (r.code !== '無' ? '（' + r.base + ' 點）' : '') + (r.addons.length ? '　加費：' + r.addons.map(a => esc(a.item) + ' +' + a.points).join('、') : '') + '</p>' +
+        '<p>總點數 <b>' + r.total + '</b>　' + r.alloc.map(a => who(a.name) + ' ' + a.points).join('、') + '</p>');
   if (r.note) h += '<p class="mut">備註：' + esc(r.note) + '</p>';
-  if (r.status === '退回') h += '<p class="warn">退回原因：' + esc(r.reason) + '（' + esc(r.reviewer) + '）</p>';
-  if (r.reviewer && r.status === '已完成') h += '<p class="mut">審核：' + esc(r.reviewer) + ' ' + esc(r.reviewedAt) + '</p>';
+  if (r.status === '退回') h += '<p class="warn">退回原因：' + esc(r.reason) + '（' + who(r.reviewer) + '）</p>';
+  if (r.reviewer && r.status === '已完成') h += '<p class="mut">審核：' + who(r.reviewer) + ' ' + esc(r.reviewedAt) + '</p>';
   if (r.signer) h += '<p class="mut">簽收：' + esc(r.signer) + ' ' + esc(r.signedAt) + (r.signImg ? ' <a href="' + esc(r.signImg) + '" target="_blank">看簽名</a>' : '') + '</p>';
-  if (r.status === '作廢') h += '<p class="warn">作廢原因：' + esc(r.voidReason) + '（' + esc(r.voidBy) + ' ' + esc(r.voidAt) + '）</p>';
-  if (r.editedBy) h += '<p class="mut">最後修改：' + esc(r.editedBy) + ' ' + esc(r.editedAt) + '</p>';
+  if (r.status === '作廢') h += '<p class="warn">作廢原因：' + esc(r.voidReason) + '（' + who(r.voidBy) + ' ' + esc(r.voidAt) + '）</p>';
+  if (r.editedBy) h += '<p class="mut">最後修改：' + who(r.editedBy) + ' ' + esc(r.editedAt) + '</p>';
   if (r.photos.length) h += '<p>' + r.photos.map((u, i) => '<a href="' + esc(u) + '" target="_blank">照片' + (i + 1) + '</a>').join('　') + '</p>';
-  h += '<p class="mut">填寫：' + esc(r.createdBy) + ' ' + esc(r.createdAt) + '</p>';
+  h += '<p class="mut">填寫：' + who(r.createdBy) + ' ' + esc(r.createdAt) + '</p>';
   const acts = [];
-  if (r.status === '待簽收' && (B.me.isTech || B.me.isAdmin)) acts.push('<button class="btn" onclick="signRec(\'' + r.id + '\',this)">客戶簽收</button>');
-  if (r.canEdit && !extra) acts.push('<button class="btn sec" onclick="editRec(\'' + r.id + '\')">修改</button>', '<button class="btn sec" style="color:var(--bad);border-color:var(--bad)" onclick="voidBox(\'' + r.id + '\',this)">作廢</button>');
+  if (r.status === '待簽收' && r.canEdit) acts.push('<button class="btn" onclick="signRec(\'' + r.id + '\',this)">客戶簽收</button>');
+  if (r.canEdit && !extra && !r.outPaid) acts.push('<button class="btn sec" onclick="editRec(\'' + r.id + '\')">修改</button>', '<button class="btn sec" style="color:var(--bad);border-color:var(--bad)" onclick="voidBox(\'' + r.id + '\',this)">作廢</button>');
   if (extra) acts.push(extra);
   if (acts.length) h += '<div class="acts">' + acts.join('') + '</div>';
   return h + '</div>';
@@ -410,17 +468,17 @@ function voidBox(id, btn) {
 }
 async function doVoid(id, btn) {
   busy(btn, true);
-  try { await call('void', { id: id, reason: ($('vd_' + id) || {}).value }); toast('已作廢（紀錄保留，不計點數、不列帳）', 3000); renderList(); }
+  try { await call('void', { id: id, reason: ($('vd_' + id) || {}).value }); toast('已作廢（紀錄保留，不列帳）', 3000); renderList(); }
   catch (e) { toast(e.message); busy(btn, false); }
 }
 function editRec(id) {
   const r = LIST.data.find(x => x.id === id);
   newForm();
+  const preset = a => B.extras.some(x => x.item === a.item);
   Object.assign(F, { id: r.id, date: r.date.replace(/\//g, '-'), ctype: r.ctype, vehicleId: r.vehicleId, cname: r.cname, plate: r.plate,
-    model: r.model, phone: r.phone || '', amount: r.amount == null ? '' : r.amount, code: r.code, note: r.note || '',
-    addons: r.addons.map(a => ({ item: a.item, points: a.points, custom: B.addons.indexOf(a.item) < 0 })),
-    techs: r.alloc.map(a => a.name), manual: true, alloc: {} });
-  r.alloc.forEach(a => F.alloc[a.name] = a.points);
+    model: r.model, phone: r.phone || '', tier: r.tier || '', code: r.money ? r.code.replace(/-\d$/, '') : '', note: r.note || '', old: r, locked: r.locked,
+    lockTechs: !r.money || (r.locked && !B.me.isAdmin),
+    addons: r.addons.map(a => ({ item: a.item, points: a.points, custom: !preset(a) })), techs: r.alloc.map(a => a.name) });
   if (r.ctype !== '公司車' && r.status === '已完成') F.keepSign = r.signer || true;
   if (r.ctype === '公司車' && r.vehicleId && !B.vehicles.some(v => v.id === r.vehicleId)) F.vehicleId = '';
   go('new');
@@ -440,7 +498,7 @@ async function renderReview() {
 }
 function rejectBox(id, btn) {
   const box = btn.closest('.acts');
-  box.outerHTML = '<div style="margin-top:10px"><textarea id="rs_' + id + '" placeholder="退回原因（會通知技師）"></textarea>' +
+  box.outerHTML = '<div style="margin-top:10px"><textarea id="rs_' + id + '" placeholder="退回原因（會通知登記的人）"></textarea>' +
     '<div class="acts"><button class="btn sec" onclick="renderReview()">取消</button><button class="btn bad" onclick="approve(\'' + id + '\',false,this)">確認退回</button></div></div>';
 }
 async function approve(id, ok, btn) {
@@ -479,13 +537,11 @@ async function renderBill() {
   } catch (e) { $('blist').innerHTML = esc(e.message); }
 }
 function billRow(r) {
-  const ref = r2(r.total * BILL.data.pricePerPoint);
   return '<div class="bill" id="b_' + r.id + '"><div class="top"><input type="checkbox" onchange="pick(\'' + r.id + '\',this.checked)"' + (BILL.sel[r.id] ? ' checked' : '') + '>' +
     '<div style="flex:1"><b>' + esc(r.date.slice(5)) + '　' + esc(recTitle(r)) + '</b>　<span class="st st-' + esc(r.status) + '">' + esc(r.status) + '</span><br>' +
-    '<span>' + esc(r.plate) + ' ' + esc(r.model) + '・' + esc(codeName(r.code)) + (r.addons.length ? '＋' + r.addons.map(a => esc(a.item)).join('、') : '') + '・' + r.total + ' 點</span>' +
+    '<span>' + esc(r.plate) + ' ' + esc(r.model) + '・' + esc(jobName(r)) + (r.addons.length ? '＋' + r.addons.map(a => esc(a.item)).join('、') : '') + (r.money ? '' : '・' + r.total + ' 點') + '・師傅 ' + r.alloc.map(a => who(a.name)).join('、') + '</span>' +
     (r.phone ? '<br><span class="mut">電話 ' + esc(r.phone) + '</span>' : '') + '</div></div>' +
-    '<div class="grid2"><div><label class="f" style="margin-top:2px">收費金額 <span class="mut">參考 ' + money(ref) + '</span></label>' +
-    '<input type="number" inputmode="numeric" value="' + esc(r.amount) + '" onchange="billSet([\'' + r.id + '\'],{amount:this.value})"></div>' +
+    '<div class="grid2"><div><label class="f" style="margin-top:2px">收費金額' + (r.money && r.amount !== r.total ? ' <span class="mut">定價 ' + money(r.total) + '</span>' : '') + '</label>' + amtBox(r) + '</div>' +
     '<div><label class="f" style="margin-top:2px">付款方式</label><select onchange="billSet([\'' + r.id + '\'],{payMethod:this.value})"><option value="">—</option>' +
     B.payMethods.map(m => '<option' + (r.payMethod === m ? ' selected' : '') + '>' + m + '</option>').join('') + '</select></div>' +
     '<button class="tog ' + (r.paid ? 'on' : '') + '" onclick="billSet([\'' + r.id + '\'],{paid:' + !r.paid + '})">' + (r.paid ? '✓ 已付款 ' + esc(r.payDate.slice(5)) : '未付款') + '</button>' +
@@ -493,6 +549,10 @@ function billRow(r) {
       '<option' + ((r.invoice || '未開立') === x ? ' selected' : '') + '>' + (x === '未開立' ? '發票未開立' : x === '已開立' ? '✓ 發票已開立' : '免開發票') + '</option>').join('') + '</select>' +
     (r.invoice === '已開立' ? '<input placeholder="發票號碼" value="' + esc(r.invoiceNo) + '" onchange="billSet([\'' + r.id + '\'],{invoiceNo:this.value})"><span class="mut" style="align-self:center">開立 ' + esc(r.invoiceDate) + '</span>' : '') +
     '</div><input style="margin-top:6px" placeholder="帳務備註" value="' + esc(r.billNote) + '" onchange="billSet([\'' + r.id + '\'],{billNote:this.value})"></div>';
+}
+/* 金額只有 Yvonne 能改，其他人只看得到數字 */
+function amtBox(r) {
+  return B.me.isOwner && !r.outPaid && !r.settled ? '<input type="number" inputmode="numeric" value="' + esc(r.amount) + '" onchange="billSet([\'' + r.id + '\'],{amount:this.value})">' : '<b style="font-size:17px">' + money(r.amount) + '</b>';
 }
 function pick(id, on) { if (on) BILL.sel[id] = 1; else delete BILL.sel[id]; batchBar(); }
 function selAll() { BILL.data.records.forEach(r => BILL.sel[r.id] = 1); document.querySelectorAll('.bill input[type=checkbox]').forEach(c => c.checked = true); batchBar(); }
@@ -512,8 +572,44 @@ async function billSet(ids, fields, reload) {
   try {
     const r = await call('billUpdate', { ids: ids, fields: fields });
     toast('已更新 ' + r.updated + ' 筆');
+    if (TAB === 'outs') { const y = window.scrollY; await renderOuts(); window.scrollTo(0, y); return; }
     if (reload || 'paid' in fields || 'invoice' in fields || 'amount' in fields) { const y = window.scrollY; BILL.sel = {}; batchBar(); await renderBill(); window.scrollTo(0, y); }
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message, 4000); if (TAB === 'outs') renderOuts(); else if (!reload) renderBill(); }
+}
+
+/* ---------- 外包月結（外包師傅看到的是「我的收入」） ---------- */
+let OUTS = { month: '', name: '' };
+async function renderOuts() {
+  if (!OUTS.month) OUTS.month = thisMonth();
+  $('view').innerHTML = '<div class="card"><div class="row"><input type="month" value="' + OUTS.month + '" onchange="OUTS.month=this.value;renderOuts()"><select id="oname" style="display:none" onchange="OUTS.name=this.value;renderOuts()"></select></div></div><div id="ov" class="center">載入中…</div>';
+  try {
+    const d = OUTS.data = await call('outsource', { month: OUTS.month, name: OUTS.name }), s = d.summary, me = B.me.isOut;
+    if (d.names.length > 1) { $('oname').style.display = ''; $('oname').innerHTML = d.names.map(n => '<option' + (n === d.name ? ' selected' : '') + '>' + who(n) + '</option>').join(''); }
+    let h = '<div class="card"><h3>' + who(d.name) + '・' + esc(d.month) + '</h3><div class="kpi">' +
+      '<div><b>' + money(s.share) + '</b><span>' + (me ? '本月可請款' : '本月應付師傅') + '</span></div><div><b style="color:var(--ok)">' + money(s.paid) + '</b><span>' + (me ? '已收到' : '已付師傅') + '</span></div>' +
+      '<div><b style="color:var(--bad)">' + money(s.unpaid) + '</b><span>' + (me ? '還沒收到' : '還沒付') + '</span></div><div><b style="color:var(--warn)">' + money(s.wait) + '</b><span>待審核／待客人付款</span></div></div>' +
+      '<p class="mut">本月施工 ' + s.cars + ' 台：公司車 ' + s.company + '、同行 ' + s.peer + '、一般客 ' + s.customer + '。本月列入的車金額合計 ' + money(s.amount) + '。<br>公司車審核通過、同行和一般客付款後，才算進當月。</p></div>';
+    const sec = (title, rows, pay) => rows.length ? '<div class="card"><h3>' + title + '</h3>' +
+      (pay && B.me.isOwner && rows.some(r => r.state === '應付') ? '<button class="btn ok" style="margin-bottom:8px" onclick="payOut(\'' + pay + '\')">全部標記已付師傅 ' + money(rows.filter(r => r.state === '應付').reduce((a, r) => a + r.share, 0)) + '</button>' : '') +
+      rows.map(outRow).join('') + '</div>' : '';
+    h += sec('以前月份還沒付', d.older, 'older') + sec('本月列入', d.due, 'due') + sec('等待中（還沒列入）', d.wait, '');
+    if (!d.older.length && !d.due.length && !d.wait.length) h += '<div class="center">這個月沒有紀錄</div>';
+    $('ov').className = ''; $('ov').innerHTML = h;
+  } catch (e) { $('ov').innerHTML = esc(e.message); }
+}
+function outRow(r) {
+  return '<div class="bill"><b>' + esc(r.date.slice(5)) + '　' + esc(recTitle(r)) + '</b><br>' + esc(r.plate) + ' ' + esc(r.model) + '・' + esc(r.itemName + (r.tier ? '・' + r.tier : '')) +
+    (r.addons.length ? '＋' + r.addons.map(a => esc(a.item)).join('、') : '') + (r.people > 1 ? '<br><span class="mut">' + r.people + ' 人一起洗，平均分</span>' : '') +
+    '<div class="grid2"><div><label class="f" style="margin-top:2px">金額</label>' + amtBox(r) + '</div><div><label class="f" style="margin-top:2px">' + '勞務報酬' + '</label><b style="font-size:17px;color:var(--ok)">' + money(r.share) + '</b></div></div>' +
+    (B.me.isOwner && (r.state === '應付' || r.settled) ? '<button class="tog ' + (r.settled ? 'on' : '') + '" style="margin-top:6px;width:100%" onclick="billSet([\'' + r.id + '\'],{outPaid:' + !r.settled + '})">' + (r.settled ? '✓ 已付師傅 ' + esc(r.settledDate.slice(5)) : '標記已付師傅') + '</button>'
+      : '<div class="mut" style="margin-top:6px">' + esc(OUT_TXT[r.state]) + (r.settled ? ' ' + esc(r.settledDate.slice(5)) : '') + '</div>') + '</div>';
+}
+function payOut(k) {
+  const rows = OUTS.data[k].filter(r => r.state === '應付'), sum = rows.reduce((a, r) => a + r.share, 0);
+  $('mbox').innerHTML = '<h3 style="margin:0 0 8px;color:var(--navy)">標記已付師傅</h3><p>' + who(OUTS.data.name) + '，共 ' + rows.length + ' 台，<b>' + money(sum) + '</b></p><p class="mut">標記後這些車的金額會鎖住，要改請先取消標記。</p>' +
+    '<div class="acts"><button class="btn sec" onclick="closeModal()">取消</button><button class="btn ok" id="poOk">確認已付</button></div>';
+  $('modal').classList.add('on');
+  $('poOk').onclick = () => { closeModal(); billSet(rows.map(r => r.id), { outPaid: true }); };
 }
 function peersCard(peers) {
   return '<div class="card"><h3>同行檔案</h3>' + peers.map((p, i) => '<div class="bill"><div class="row"><div><b>' + esc(p.name) + '</b>' + (p.active ? '' : ' <span class="mut">（停用）</span>') +
@@ -547,7 +643,9 @@ async function renderStats() {
   $('view').innerHTML = '<div class="card"><input type="month" value="' + STAT.month + '" onchange="STAT.month=this.value;renderStats()"></div><div id="sv" class="center">計算中…</div>';
   try {
     const d = await call('stats', { month: STAT.month });
-    let h = d.techs.map(t => '<div class="card"><h3>' + esc(t.name) + (t.active ? '' : ' <span class="mut">（已離職）</span>') + '</h3>' +
+    let h = d.people.length ? '<div class="card"><h3>施工師傅</h3><table><tr><th>師傅</th><th class="n">台數</th><th class="n">公司車</th><th class="n">同行</th><th class="n">一般客</th><th class="n">金額</th></tr>' +
+      d.people.map(w => '<tr><td>' + who(w.name) + (w.out ? '<br><span class="mut">外包</span>' : '') + '</td><td class="n"><b>' + w.cars + '</b></td><td class="n">' + w.company + '</td><td class="n">' + w.peer + '</td><td class="n">' + w.customer + '</td><td class="n">' + money(w.amount) + '</td></tr>').join('') + '</table></div>' : '';
+    const old = d.techs.map(t => '<div class="card"><h3>' + who(t.name) + (t.active ? '' : ' <span class="mut">（已離職）</span>') + ' <span class="mut">舊制點數</span></h3>' +
       '<div class="row"><span><b style="font-size:24px;color:var(--navy)">' + t.points + '</b> / ' + t.target + ' 點</span><span style="text-align:right;font-weight:600">' + t.rate + '%</span></div>' +
       '<div class="bar"><i style="width:' + Math.min(100, t.rate) + '%"></i></div>' +
       '<div class="kpi" style="margin-top:8px"><div><b>' + t.cars + '</b><span>完成台數</span></div><div><b>' + t.pending + '</b><span>待審核／簽收點數</span></div>' +
@@ -555,14 +653,16 @@ async function renderStats() {
       '<p class="mut">目標：' + (t.source === '依班表' ? '上班 ' + t.workDays + ' 天 × ' + t.hours + ' 小時' + (t.leaveHours ? ' − 請假 ' + t.leaveHours + ' 小時' : '') + ' × 每小時 7 點' : t.source) + '</p></div>').join('');
     if (B.me.isAdmin) {
       const s = d.summary;
-      h += '<div class="card"><h3>本月總覽</h3><div class="kpi"><div><b>' + s.records + '</b><span>施工台次</span></div><div><b>' + s.points + '</b><span>完成點數</span></div>' +
-        '<div><b>' + s.done + '</b><span>已完成</span></div><div><b>' + s.pending + '</b><span>待審核／待簽收</span></div></div></div>';
+      h += '<div class="card"><h3>本月總覽</h3><div class="kpi"><div><b>' + s.records + '</b><span>施工台次</span></div><div><b>' + s.done + '</b><span>已完成</span></div>' +
+        '<div><b>' + money(s.amount) + '</b><span>同行＋一般客金額</span></div><div><b>' + money(s.companyAmount) + '</b><span>公司車（內部計價）</span></div></div>' +
+        (s.pending ? '<p class="mut">還有 ' + s.pending + ' 筆待審核或待簽收</p>' : '') + '</div>';
       const tbl = (title, rows, p) => rows.length ? '<div class="card"><h3>' + title + '</h3><table><tr><th>項目</th><th class="n">次數</th><th class="n">' + p + '</th></tr>' +
-        rows.map(r => '<tr><td>' + esc(r.key) + '</td><td class="n">' + r.count + '</td><td class="n">' + r.points + '</td></tr>').join('') + '</table></div>' : '';
-      h += tbl('客戶類別', d.byType, '總點數') + tbl('施作代碼', d.byCode, '基本點數') + tbl('加費／特殊項目', d.byAddon, '加費點數');
+        rows.map(r => '<tr><td>' + esc(r.key) + '</td><td class="n">' + r.count + '</td><td class="n">' + (r.points ? money(r.points) : '—') + '</td></tr>').join('') + '</table></div>' : '';
+      h += tbl('客戶類別', d.byType, '金額') + tbl('施作項目', d.byCode.map(r => Object.assign(r, { key: codeName(r.key) })), '金額') + tbl('加費項目', d.byAddon, '金額');
       if (d.cars.length) h += '<div class="card"><h3>公司車清洗紀錄</h3><table><tr><th>車輛</th><th class="n">本月</th><th class="n">累計</th></tr>' +
         d.cars.map(c => '<tr><td><b>' + esc(c.plate || '') + '</b> ' + esc(c.model) + '<br><span class="mut">' + c.items.map(esc).join('<br>') + '</span></td><td class="n">' + c.month + '</td><td class="n">' + c.total + '</td></tr>').join('') + '</table></div>';
     }
+    h += old;
     $('sv').className = ''; $('sv').innerHTML = h || '<div class="center">沒有資料</div>';
   } catch (e) { $('sv').innerHTML = esc(e.message); }
 }
