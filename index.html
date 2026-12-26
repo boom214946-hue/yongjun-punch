@@ -495,7 +495,7 @@ body.recmode main{max-width:1100px}
     <p class="lv-hours" id="lvHoursShow">請假時數：—</p>
     <p class="hint">時數依「出勤時間」自動計算，已扣除休息時間，休假日不算。時間選單只會列出當天的上班時間。請假以 1 小時為單位（補休以半小時為單位）。</p>
     <label>職務代理人</label>
-    <p class="hint">請假的每一天都要選一位代理人（同部門當天有上班的同事，或管理員）。代理人按「同意」後，才會送主管審核。</p>
+    <p class="hint">請假的每一天都要選一位代理人（同部門當天有上班的同事；沒有同事可選時，才會列出管理員）。代理人按「同意」後，才會送主管審核。</p>
     <div id="lvDeps" class="dep-list"><p class="hint">填好開始和結束時間後，這裡會列出可以選的同事。</p></div>
     <p class="hint" id="lvDeathWrap" hidden>喪假可以依禮俗在百日內分次請；因大體捐贈、特殊宗教禮俗等原因百日內請不完的，請附證明事先跟主管申請。</p>
     <div id="lvProofWrap" hidden>
@@ -2673,6 +2673,22 @@ function leaveLi(l, withName) {
 
 // ===== v18 職務代理人 =====
 let lvDepDays = null, depTimer = null, depSeq = 0;
+// 先列同事；當天沒有同事可選，才列管理員
+function depChoices(list) {
+  const mates = list.filter(x => !x.admin);
+  return mates.length ? mates : list;
+}
+// 記住這張假單當天婉拒過的人，更換代理人時不再列出（記在員工自己的手機）
+function depDeclined(l, date, cur) {
+  const key = 'depNo_' + l.id + '_' + date;
+  let ids = [];
+  try { ids = JSON.parse(localStorage.getItem(key)) || []; } catch (e) { ids = []; }
+  if (cur && cur.s === '婉拒' && ids.indexOf(cur.id) < 0) {
+    ids.push(cur.id);
+    try { localStorage.setItem(key, JSON.stringify(ids)); } catch (e) { /* 存不了就只排除目前這位 */ }
+  }
+  return ids;
+}
 function depStatus(l, mine) {
   const deps = l.deputies || [];
   if (!deps.length) return null;
@@ -2701,7 +2717,7 @@ function scheduleDepLoad() {
       const r = await api({ action: 'leave_deputies', startDate: sd, startTime: st,
                             endDate: ed, endTime: et });
       if (seq !== depSeq) return;
-      lvDepDays = r.ok ? r.days : null;
+      lvDepDays = r.ok ? r.days.map(d => Object.assign({}, d, { list: depChoices(d.list) })) : null;
       renderDepPick(r.ok ? '' : r.message);
     } catch (e) { if (seq === depSeq) renderDepPick('查詢失敗，請重新選一次時間。'); }
   }, 400);
@@ -2725,7 +2741,8 @@ async function swapDeputy(l, date, box) {
     const r = await api({ action: 'leave_deputies', start: l.start, end: l.end });
     const day = r.ok && r.days.filter(x => x.date === date)[0];
     const cur = (l.deputies || []).filter(x => x.d === date)[0];
-    const list = day ? day.list.filter(x => !cur || x.id !== cur.id) : [];
+    const no = depDeclined(l, date, cur);
+    const list = day ? depChoices(day.list.filter(x => (!cur || x.id !== cur.id) && no.indexOf(x.id) < 0)) : [];
     if (!list.length) { show(date.slice(5) + ' 沒有其他可以代理的同事，請直接找主管。', 'err'); setBusy(false); return; }
     const sel = el('select', { 'aria-label': date + ' 新的代理人' }, [el('option', { value: '', text: '改請…' }),
       ...list.map(x => el('option', { value: x.id, text: x.name + (x.admin ? '（管理員）' : '') }))]);
