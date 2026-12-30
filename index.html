@@ -98,6 +98,19 @@ details summary{cursor:pointer; color:var(--muted); font-size:.9375rem}
 .brush{padding:10px 14px; font-size:1rem; border-radius:10px; color:var(--ink); border:2px solid var(--line)}
 .brush[aria-pressed="true"]{border-color:var(--ink); box-shadow:0 0 0 2px var(--ink) inset}
 .hint{margin:0; color:var(--muted); font-size:.875rem; line-height:1.5}
+/* v19 值班紀錄 */
+.duty-list{margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:8px}
+.duty-list li{display:grid; grid-template-columns:1fr auto; gap:4px 10px; align-items:center;
+  padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--bg)}
+.duty-list li.done{border-color:var(--ok)}
+.duty-list .nm{font-weight:700}
+.duty-list .by{grid-column:1 / -1; color:var(--ok); font-size:.875rem}
+.duty-list li:not(.done) .by{color:var(--muted)}
+.duty-tbl{overflow-x:auto; -webkit-overflow-scrolling:touch}
+.duty-tbl table{border-collapse:collapse; font-size:.8125rem; min-width:100%}
+.duty-tbl th,.duty-tbl td{border:1px solid var(--line); padding:4px 6px; text-align:center; white-space:nowrap}
+.duty-tbl td.miss{color:var(--err); font-weight:700}
+.duty-tbl td.ok{color:var(--ok)}
 .mk-count{font-size:1.125rem; font-weight:700}
 .mk-count.over{color:var(--err)}
 .rule-note{margin:0; padding:10px 12px; border-radius:8px; background:var(--bg); font-size:.9rem; line-height:1.6}
@@ -416,6 +429,13 @@ body.recmode main{max-width:1100px}
     <h2>📣 公告欄</h2>
     <div id="taskBody"></div>
     <div id="boardBody"></div>
+  </section>
+
+  <!-- v19：今日值班紀錄（只有今天排值1／值2、或值班同事請假時的代理人看得到）-->
+  <section class="box must" id="dutyBox" hidden data-tab="att">
+    <h2>🧹 今日值班紀錄 <small id="dutyWho" style="font-weight:400;color:var(--muted)"></small></h2>
+    <p class="hint">做完一項就點「完成」，系統會記下你的名字和時間，等同在值班紀錄簽名。點錯了可以在今天內取消。</p>
+    <ul class="duty-list" id="dutyList"></ul>
   </section>
 
   <!-- 申請加入 -->
@@ -759,6 +779,17 @@ body.recmode main{max-width:1100px}
       <button class="primary single" id="btnMaAll" hidden>發布全部未發布的</button>
     </section>
 
+    <section class="box fold" style="margin-top:16px" data-fold="duty" id="dutyAdmBox" hidden>
+      <h2>值班紀錄月報 <span class="cnt" id="dmCnt"></span></h2>
+      <p class="hint">每天排值1／值2 的人點選完成的項目。紅色 ✗ 是當天沒有點的；今天的還在進行中。週三和垃圾車停收日的倒垃圾改成交車區刷地，週日寫「無」。項目可以在試算表「值班項目」分頁增減。</p>
+      <div class="row">
+        <input type="month" id="dmMonth" aria-label="月份">
+        <button class="ghost" id="btnDmLoad">載入</button>
+      </div>
+      <div id="dmBody"></div>
+      <button class="primary single" id="btnDmExport" hidden>匯出到試算表（可列印）</button>
+    </section>
+
     <section class="box fold" style="margin-top:16px" data-fold="today">
       <h2>今日到班 <span class="cnt" id="adSummary"></span></h2>
       <p class="hint" id="adDate"></p>
@@ -851,6 +882,8 @@ body.recmode main{max-width:1100px}
 <script>
 const LIFF_ID = '2012275132-U1EqAze0';
 const API_URL = 'https://script.google.com/macros/s/AKfycbxJOtxxXxO3PthM7NziHC-Ac7rLTX7pOrBwypR4ZP1MIqU3LAT_mk99Zh-187otc5FN/exec';
+// v19 值班紀錄：獨立的 Apps Script 網址。留空時整個值班功能不會出現，其他功能不受影響。
+const DUTY_API = 'https://script.google.com/macros/s/AKfycbzIeMb-_w47KUBEF-fbNN9fonr6F8MNAHxkUKwjflfvnmT1oxtc_eTv6QMVxyL1LcgGTA/exec';
 
 const $ = id => document.getElementById(id);
 let pending = null;   // 範圍外時，暫存這次打卡的資料
@@ -1043,6 +1076,7 @@ function render(me) {
     loadAdmin();
   }
   showTab(PAGE === 'records' ? 'rec' : 'att', true);
+  loadDuty(emp.role === '管理員');
 }
 
 // ---------- 申請加入 ----------
@@ -1176,6 +1210,94 @@ function updateAnnualHint() {
     ? '目前可用特休 ' + annual.available + ' 小時' + (annual.pendingHours ? '（另有 ' + annual.pendingHours + ' 小時審核中）' : '')
     : '主管還沒設定你的到職日，暫時無法請特休。';
 }
+
+// ===== v19 值班紀錄 =====
+async function dutyApi(payload) {
+  const res = await fetch(DUTY_API, {
+    method: 'POST',
+    body: JSON.stringify(Object.assign({ idToken: liff.getIDToken() }, payload))
+  });
+  return res.json();
+}
+async function loadDuty(admin) {
+  if (!DUTY_API) return;
+  if (admin) {
+    $('dutyAdmBox').hidden = false;
+    if (!$('dmMonth').value) $('dmMonth').value = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
+  }
+  try {
+    const r = await dutyApi({ action: 'duty_me' });
+    if (r.ok && r.onDuty) { dutyTick.last = r; renderDuty(r); }
+  } catch (e) { /* 值班紀錄讀不到時不影響打卡 */ }
+}
+function renderDuty(r) {
+  $('dutyBox').hidden = false;
+  $('dutyWho').textContent = (r.as ? '代理 ' + r.as : r.shift) + (r.team && r.team.length ? '・今日值班：' + r.team.join('、') : '');
+  const left = r.items.filter(i => !i.done && !i.skip).length;
+  $('dutyList').replaceChildren(...r.items.map(it => it.skip ? el('li', {}, [
+    el('span', { class: 'nm', text: '➖ ' + it.name }),
+    el('span', { class: 'tag absent', text: '今日無' })
+  ]) : el('li', { class: it.done ? 'done' : '' }, [
+    el('span', { class: 'nm', text: (it.done ? '✅ ' : '⬜ ') + it.name }),
+    it.done
+      ? (it.canUndo ? el('button', { class: 'ghost small-btn', text: '取消', onclick: () => dutyUndo(it) }) : el('span', { class: 'tag ok', text: '完成' }))
+      : el('button', { class: 'primary small-btn', text: '完成', onclick: () => dutyTick(it) }),
+    el('span', { class: 'by', text: it.done ? it.by + ' ' + it.time + (it.note ? '・' + it.note : '') : '尚未完成' })
+  ])));
+  $('dutyBox').classList.toggle('must', left > 0);
+}
+async function dutyTick(it) {
+  setBusy(true);
+  try {
+    const r = await dutyApi({ action: 'duty_tick', item: it.code });
+    show(r.message, r.ok ? 'ok' : 'err');
+    if (r.items) renderDuty(Object.assign({}, dutyTick.last || {}, r));
+  } catch (e) { show('值班紀錄送出失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+async function dutyUndo(it) {
+  if (!window.confirm('確定取消「' + it.name + '」的完成紀錄？')) return;
+  setBusy(true);
+  try {
+    const r = await dutyApi({ action: 'duty_undo', id: it.id });
+    show(r.message, r.ok ? 'ok' : 'err');
+    if (r.items) renderDuty(Object.assign({}, dutyTick.last || {}, r));
+  } catch (e) { show('取消失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+async function loadDutyMonth() {
+  setBusy(true);
+  try {
+    const r = await dutyApi({ action: 'duty_month', month: $('dmMonth').value });
+    if (!r.ok) { show(r.message, 'err'); setBusy(false); return; }
+    renderDutyMonth(r);
+  } catch (e) { show('值班月報讀取失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+function renderDutyMonth(r) {
+  $('dmCnt').textContent = r.missTotal ? '（漏 ' + r.missTotal + ' 項）' : '';
+  if (!r.days.length) { $('dmBody').replaceChildren(el('p', { class: 'empty', text: '這個月還沒有值班資料。' })); $('btnDmExport').hidden = true; return; }
+  const head = el('tr', {}, [el('th', { text: '日期' }), el('th', { text: '值班' }), ...r.items.map(n => el('th', { text: n }))]);
+  const body = r.days.map(d => el('tr', {}, [
+    el('td', { text: d.date.slice(5) }), el('td', { text: d.duty.join('、') || '—' }),
+    ...d.cells.map(c => el('td', c.skip ? { text: '無' }
+      : c.done ? { class: 'ok', text: (c.label ? c.label + ' ' : '') + c.by + ' ' + c.time }
+      : { class: d.miss === null ? '' : 'miss', text: (c.label ? c.label + ' ' : '') + (d.miss === null ? '…' : '✗') }))
+  ]));
+  const sum = r.missDays.length ? el('p', { class: 'hint', text: '有漏項的天數：' + r.missDays.map(x => x.name + ' ' + x.days + ' 天').join('、') }) : el('p', { class: 'hint', text: '這個月到昨天為止都有完成。' });
+  $('dmBody').replaceChildren(sum, el('div', { class: 'duty-tbl' }, [el('table', {}, [el('thead', {}, [head]), el('tbody', {}, body)])]));
+  $('btnDmExport').hidden = false;
+}
+async function exportDutyMonth() {
+  setBusy(true);
+  try {
+    const r = await dutyApi({ action: 'duty_export', month: $('dmMonth').value });
+    show(r.message, r.ok ? 'ok' : 'err');
+  } catch (e) { show('匯出失敗，請再試一次。', 'err'); }
+  setBusy(false);
+}
+$('btnDmLoad').addEventListener('click', loadDutyMonth);
+$('btnDmExport').addEventListener('click', exportDutyMonth);
 
 // ---------- 公告欄 ----------
 let myTasks = [];
