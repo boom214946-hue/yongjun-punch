@@ -145,6 +145,7 @@ async function boot() {
     await withTimeout(liff.init({ liffId: LIFF_ID }), 15000, '無法連線 LINE，請關閉後重新開啟');
     if (!liff.isLoggedIn()) {          // 電腦或手機瀏覽器：導到 LINE 登入頁，登入後自動回來
       $('who').textContent = '前往 LINE 登入…';
+      stmtRemember();
       liff.login();
       return;
     }
@@ -152,6 +153,7 @@ async function boot() {
     B = await call('init');
     $('who').textContent = (B.nick[B.me.name] || B.me.name) + '・' + B.me.dept;
     newForm();
+    if (await stmtResume()) return;
     go(B.me.isOut || B.me.isTech || !(B.me.isAdmin || B.me.isReviewer) ? 'new' : (B.me.isReviewer && B.pending ? 'review' : (B.me.isAdmin ? 'bill' : 'list')));
   } catch (e) { fatal(e.message); }
 }
@@ -530,7 +532,7 @@ async function renderBill() {
       '<div><b>' + s.noInvoice + ' 筆</b><span>未開發票</span></div></div>' +
       (s.noAmount ? '<p class="warn">有 ' + s.noAmount + ' 筆還沒填收費金額</p>' : '') +
       (d.byPeer.length ? '<table style="margin-top:10px"><tr><th>對象</th><th class="n">筆數</th><th class="n">應收</th><th class="n">未收</th><th class="n">未開票</th></tr>' +
-        d.byPeer.map(b => '<tr><td>' + esc(b.name) + '</td><td class="n">' + b.count + '</td><td class="n">' + money(b.amount) + '</td><td class="n">' + money(b.unpaid) + '</td><td class="n">' + b.noInvoice + '</td></tr>').join('') + '</table>' : '') + '</div>';
+        d.byPeer.map(b => '<tr><td>' + esc(b.name) + '</td><td class="n">' + b.count + '</td><td class="n">' + money(b.amount) + '</td><td class="n">' + money(b.unpaid) + '</td><td class="n">' + b.noInvoice + '</td></tr>').join('') + '</table>' : '') + '</div>' + stmtCard(d);
     $('blist').className = 'card';
     $('blist').innerHTML = d.records.length ? '<div class="row" style="margin-bottom:4px"><span class="mut">勾選多筆可批次標記</span><button class="btn sm sec" style="flex:none" onclick="selAll()">全選</button></div>' + d.records.map(billRow).join('') : '<div class="center">沒有符合的紀錄</div>';
     $('bpeers').innerHTML = peersCard(d.peers);
@@ -575,6 +577,188 @@ async function billSet(ids, fields, reload) {
     if (TAB === 'outs') { const y = window.scrollY; await renderOuts(); window.scrollTo(0, y); return; }
     if (reload || 'paid' in fields || 'invoice' in fields || 'amount' in fields) { const y = window.scrollY; BILL.sel = {}; batchBar(); await renderBill(); window.scrollTo(0, y); }
   } catch (e) { toast(e.message, 4000); if (TAB === 'outs') renderOuts(); else if (!reload) renderBill(); }
+}
+
+/* ---------- 同行月結請款單（匯出 Excel） ---------- */
+const CO = { name: '永駿車業股份有限公司', taxId: '60458110', addr: '桃園市八德區大興里指玄街 302 號 6 樓', tel: '03-3310699' };
+const TAX = 0.05;        // 收費金額都是含稅價，未稅＝含稅 ÷ 1.05
+const PT_PRICE = 100;    // 舊紀錄的加費是用點數記，1 點＝100 元
+const XLSX_JS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+const XLSX_SRI = 'sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz';
+const OLD_JOB = { A1: '手工泡沫洗車', A2: '洗車含內裝', B1: '基礎美容', B2: '精緻美容', B3: '鏡面美容', C1: '車體鍍膜' };   // 舊紀錄只有代碼
+let STMT = null;
+const store = {
+  get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+  set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} }
+};
+function stmtCard(d) {
+  if (!BILL.month) return '';
+  const names = d.peers.map(p => p.name).filter(n => d.byPeer.some(b => b.name === n));
+  if (!names.length) return '';
+  STMT = { names: names };
+  return '<div class="card"><h3>月結請款單・' + esc(BILL.month) + '</h3><p class="mut" style="margin:0 0 8px">點同行名稱，匯出當月 Excel 請款單</p><div class="chips">' +
+    names.map((n, i) => '<button class="chip" onclick="stmtOpen(STMT.names[' + i + '])">' + esc(n) + '</button>').join('') + '</div></div>';
+}
+/* LINE 裡面不能下載檔案，改用手機瀏覽器開同一頁接著做 */
+async function stmtResume() {
+  const q = new URLSearchParams(location.search);
+  let job = null;
+  try { job = JSON.parse(store.get('stmtJob') || 'null'); } catch (e) {}
+  if (q.get('stmt')) job = { month: q.get('stmt'), peer: q.get('peer'), at: Date.now() };
+  store.set('stmtJob', '');
+  if (!B.me.isAdmin || !job || Date.now() - job.at > 600000 || !/^\d{4}-\d{2}$/.test(job.month) || !B.peers.some(p => p.name === job.peer)) return false;
+  if (q.get('stmt')) history.replaceState(null, '', location.pathname);
+  BILL.month = job.month; BILL.peer = ''; BILL.filter = '';
+  TAB = 'bill'; tabs(); await renderBill(); await stmtOpen(job.peer);
+  return true;
+}
+function stmtRemember() {     // 登入 LINE 前先記住要匯出哪一家，登入後接著做
+  const q = new URLSearchParams(location.search);
+  if (q.get('stmt')) store.set('stmtJob', JSON.stringify({ month: q.get('stmt'), peer: q.get('peer'), at: Date.now() }));
+}
+async function stmtOpen(peer) {
+  if (liff.isInClient()) {
+    toast('LINE 裡不能下載檔案，改用瀏覽器開啟…', 3500);
+    liff.openWindow({ url: location.origin + location.pathname + '?stmt=' + BILL.month + '&peer=' + encodeURIComponent(peer), external: true });
+    return;
+  }
+  toast('讀取 ' + peer + ' 的紀錄…');
+  let d;
+  try { d = await call('billing', { month: BILL.month, peer: peer, filter: '' }); } catch (e) { return toast(e.message, 4000); }
+  const rows = d.records.filter(r => r.ctype === '同行' && r.cname === peer && r.date.slice(0, 7).replace('/', '-') === BILL.month && r.status !== '作廢' && r.status !== '退回')
+    .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1);
+  if (!rows.length) return toast('這個月沒有 ' + peer + ' 的紀錄');
+  const p = d.peers.find(x => x.name === peer) || { name: peer, title: '', taxId: '' };
+  const noAmt = rows.filter(r => r.amount === '' || r.amount == null), unsigned = rows.filter(r => r.status === '待簽收').length;
+  STMT = Object.assign(STMT || {}, { month: BILL.month, peer: p, rows: rows });
+  const t = stmtTotals(rows), kv = (k, v) => '<div class="kv"><span>' + k + '</span><b>' + v + '</b></div>';
+  $('mbox').innerHTML = '<h3 style="margin:0 0 6px;color:var(--navy)">' + esc(peer) + '・' + esc(BILL.month) + ' 請款單</h3>' +
+    kv('台數', rows.length + ' 台') + kv('未稅金額', money(t.net)) + kv('稅金 5%', money(t.tax)) + kv('總額（含稅）', money(t.total)) +
+    (t.paid ? kv('已收款', '−' + money(t.paid)) : '') + kv('本次應付', '<span style="color:var(--bad);font-size:18px">' + money(t.due) + '</span>') +
+    (unsigned ? '<p class="mut">其中 ' + unsigned + ' 台還沒簽收，仍會列入。</p>' : '') +
+    (noAmt.length ? '<p class="warn">有 ' + noAmt.length + ' 台還沒填收費金額，請先補齊才能匯出：<br>' + noAmt.map(r => esc(r.date.slice(5) + ' ' + r.model)).join('、') + '</p>' : '') +
+    '<label class="f">同行公司抬頭</label><input id="st_title" value="' + esc(p.title) + '" placeholder="' + esc(peer) + ' 的公司全名">' +
+    '<label class="f">同行統一編號</label><input id="st_tax" inputmode="numeric" maxlength="8" value="' + esc(p.taxId) + '" placeholder="8 碼">' +
+    '<label class="f">匯款資訊（會印在請款單上，只記在這台裝置）</label><textarea id="st_bank" placeholder="銀行、分行、戶名、帳號">' + esc(store.get('stmtBank')) + '</textarea>' +
+    '<div class="acts"><button class="btn sec" onclick="closeModal()">取消</button><button class="btn" id="stOk"' + (noAmt.length ? ' disabled' : '') + ' onclick="stmtExport(this)">匯出 Excel</button></div>';
+  $('modal').classList.add('on');
+}
+function stmtTotals(rows) {
+  const sum = a => a.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const total = sum(rows), net = Math.round(total / (1 + TAX)), paid = sum(rows.filter(r => r.paid));
+  return { total: total, net: net, tax: total - net, paid: paid, due: total - paid };
+}
+function loadExcel() {
+  if (window.ExcelJS) return Promise.resolve();
+  return withTimeout(new Promise((ok, no) => {
+    const el = document.createElement('script');
+    el.src = XLSX_JS; el.integrity = XLSX_SRI; el.crossOrigin = 'anonymous';
+    el.onload = ok; el.onerror = () => { el.remove(); no(new Error('Excel 元件載入失敗，請再試一次')); };
+    document.head.appendChild(el);
+  }), 30000, 'Excel 元件載入逾時，請再試一次');
+}
+async function stmtExport(btn) {
+  const p = STMT.peer, title = $('st_title').value.trim(), taxId = $('st_tax').value.trim(), bank = $('st_bank').value.trim();
+  if (taxId && !/^\d{8}$/.test(taxId)) return toast('統一編號要 8 碼數字');
+  busy(btn, true, '製作中…');
+  try {
+    store.set('stmtBank', bank);
+    if (p.payTerm !== undefined && (title !== String(p.title || '') || taxId !== String(p.taxId || ''))) {      // 順手存回同行檔案，下次不用再填
+      await call('peerSave', { orig: p.name, name: p.name, contact: p.contact, phone: p.phone, title: title, taxId: taxId, payTerm: p.payTerm, note: p.note, active: p.active });
+      p.title = title; p.taxId = taxId;
+    }
+    await loadExcel();
+    const wb = stmtBook({ month: STMT.month, peer: p.name, title: title, taxId: taxId, contact: p.contact, phone: p.phone, bank: bank, rows: STMT.rows, today: B.today });
+    const buf = await wb.xlsx.writeBuffer();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = '永駿車業_請款單_' + p.name.replace(/[\\/:*?"<>|]/g, '') + '_' + STMT.month + '.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    closeModal(); toast('已匯出 ' + p.name + ' 請款單', 3500);
+  } catch (e) { toast(e.message, 4000); busy(btn, false); }
+}
+function stmtBook(o) {
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('請款單', {
+    views: [{ showGridLines: false }],
+    pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true,
+      margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.3, footer: 0.3 } },
+    headerFooter: { oddFooter: '&C第 &P 頁，共 &N 頁' }
+  });
+  const FN = 'Microsoft JhengHei', NAVY = 'FF1F3A5F', LINE = { style: 'thin', color: { argb: 'FFBFC6D0' } }, BOX = { top: LINE, left: LINE, bottom: LINE, right: LINE };
+  const NUM = '#,##0', L = 'left', C = 'center', R = 'right';
+  const [y, m] = o.month.split('-').map(Number), last = new Date(y, m, 0).getDate();
+  [6, 9, 24, 21, 24, 11, 10, 12, 9].forEach((w, i) => ws.getColumn(i + 1).width = w);
+  const put = (ref, v, st) => {
+    st = st || {}; const c = ws.getCell(ref); c.value = v;
+    c.font = { name: FN, size: st.size || 11, bold: !!st.bold, color: { argb: st.color || 'FF1D2430' } };
+    c.alignment = { horizontal: st.h || L, vertical: st.v || 'middle', wrapText: !!st.wrap };
+    if (st.fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: st.fill } };
+    if (st.fmt) c.numFmt = st.fmt;
+    if (st.box) c.border = BOX;
+    return c;
+  };
+  const span = (a, b, v, st) => { ws.mergeCells(a + ':' + b); return put(a, v, st); };
+  /* 抬頭 */
+  span('A1', 'I1', CO.name, { size: 18, bold: true, h: C, color: NAVY }); ws.getRow(1).height = 30;
+  span('A2', 'I2', '統一編號 ' + CO.taxId + '　電話 ' + CO.tel + '　' + CO.addr, { size: 10, h: C, color: 'FF5B6675' });
+  span('A3', 'I3', '美容施工 月結請款單', { size: 15, bold: true, h: C }); ws.getRow(3).height = 32;
+  [['客戶抬頭', o.title || o.peer, '請款月份', y + ' 年 ' + m + ' 月'],
+   ['統一編號', o.taxId || '', '結算期間', y + '/' + m + '/1 ～ ' + y + '/' + m + '/' + last],
+   ['聯絡人', [o.contact, o.phone].filter(Boolean).join('　'), '請款日期', o.today.replace(/-/g, '/')]
+  ].forEach((v, i) => {
+    const r = 4 + i; ws.getRow(r).height = 20;
+    span('A' + r, 'B' + r, v[0], { bold: true, color: 'FF5B6675' }); span('C' + r, 'E' + r, v[1], { bold: i === 0 });
+    put('F' + r, v[2], { bold: true, color: 'FF5B6675' }); span('G' + r, 'I' + r, v[3], {});
+  });
+  /* 明細 */
+  const H = 8, first = H + 1, end = H + o.rows.length;
+  ['項次', '日期', '車輛', '美容項目', '加費項目', '項目金額', '加費', '小計(含稅)', '付款'].forEach((t, i) =>
+    put(ws.getCell(H, i + 1).address, t, { bold: true, color: 'FFFFFFFF', fill: NAVY, h: i > 4 && i < 8 ? R : i === 2 || i === 3 || i === 4 ? L : C, box: true }));
+  ws.getRow(H).height = 22;
+  const wide = s => Array.from(String(s)).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 2 : 1.1), 0);
+  o.rows.forEach((x, i) => {
+    const r = first + i, amt = Number(x.amount) || 0;
+    const adds = x.addons.map(a => ({ item: a.item, amt: Math.round((parseFloat(a.points) || 0) * (x.money ? 1 : PT_PRICE)) }));
+    const extra = adds.reduce((s, a) => s + a.amt, 0), split = extra <= amt;      // 折扣低於加費時不拆，避免出現負數
+    const base = split ? amt - extra : amt, ex = split ? extra : 0;
+    const k = /^([A-C]\d)-(\d)$/.exec(x.code || ''), job = !x.money && k && OLD_JOB[k[1]] ? OLD_JOB[k[1]] + '・' + ['', '轎車', '休旅', '7人座'][k[2]] : jobName(x);
+    const car = [x.plate, x.model].filter(Boolean).join(' '), addTxt = adds.map(a => a.item + (adds.length > 1 && a.amt ? ' ' + a.amt.toLocaleString() : '')).join('、');
+    put('A' + r, i + 1, { h: C, box: true }); put('B' + r, x.date.slice(5).replace('-', '/'), { h: C, box: true });
+    put('C' + r, car, { box: true, wrap: true }); put('D' + r, job, { box: true, wrap: true }); put('E' + r, addTxt, { box: true, wrap: true });
+    put('F' + r, base, { h: R, fmt: NUM, box: true }); put('G' + r, ex || null, { h: R, fmt: NUM, box: true });
+    put('H' + r, { formula: 'F' + r + '+G' + r, result: amt }, { h: R, fmt: NUM, box: true, bold: true });
+    put('I' + r, x.paid ? '已收' : '未收', { h: C, box: true, color: x.paid ? 'FF1E8E5A' : 'FF1D2430' });
+    ws.getRow(r).height = 19 * Math.max(Math.ceil(wide(car) / 22), Math.ceil(wide(job) / 19), Math.ceil(wide(addTxt) / 22), 1);
+  });
+  /* 合計 */
+  const t = stmtTotals(o.rows), s = end + 1, rng = 'H' + first + ':H' + end;
+  const lines = [
+    ['未稅金額', { formula: 'ROUND(H' + (s + 2) + '/' + (1 + TAX) + ',0)', result: t.net }],
+    ['稅金（5%）', { formula: 'H' + (s + 2) + '-H' + s, result: t.tax }],
+    ['總額（含稅）', { formula: 'SUM(' + rng + ')', result: t.total }]];
+  if (t.paid) lines.push(['已收款', { formula: '-SUMIF(I' + first + ':I' + end + ',"已收",' + rng + ')', result: -t.paid }]);
+  lines.push(['本次應付金額', { formula: t.paid ? 'H' + (s + 2) + '+H' + (s + 3) : 'H' + (s + 2), result: t.due }]);
+  lines.forEach((v, i) => {
+    const r = s + i, fin = i === lines.length - 1, big = fin || i === 2;
+    span('F' + r, 'G' + r, v[0], { bold: big, box: true, fill: fin ? 'FFF7F4EA' : undefined, size: fin ? 12 : 11 }); ws.getCell('G' + r).border = BOX;
+    span('H' + r, 'I' + r, v[1], { bold: big, h: R, fmt: fin ? '"NT$"#,##0' : NUM, box: true, fill: fin ? 'FFF7F4EA' : undefined, size: fin ? 13 : 11, color: fin ? 'FFC83D3D' : undefined }); ws.getCell('I' + r).border = BOX;
+    ws.getRow(r).height = fin ? 26 : 20;
+  });
+  span('A' + s, 'E' + s, '共 ' + o.rows.length + ' 台。單價及小計均為含稅價。', { size: 10, color: 'FF5B6675' });
+  /* 匯款資訊、發票章 */
+  const f = s + lines.length + 1, g = f + 1, z = f + 7;
+  [['A', 'D', '匯款資訊'], ['E', 'E', '客戶簽收'], ['F', 'I', '公司發票章']].forEach(([a, b, name]) => {
+    if (a !== b) ws.mergeCells(a + f + ':' + b + f);
+    put(a + f, name, { bold: true, h: C, fill: 'FFEEF3FA' });
+    ws.mergeCells(a + g + ':' + b + z);
+    put(a + g, a === 'A' ? o.bank : null, { v: 'top', wrap: true });
+    for (let r = f; r <= z; r++) for (let c = a.charCodeAt(0); c <= b.charCodeAt(0); c++) ws.getCell(String.fromCharCode(c) + r).border = BOX;
+  });
+  for (let r = f; r <= z; r++) ws.getRow(r).height = 21;
+  ws.pageSetup.printArea = 'A1:I' + z;
+  ws.pageSetup.printTitlesRow = H + ':' + H;
+  return wb;
 }
 
 /* ---------- 外包月結（外包師傅看到的是「我的收入」） ---------- */
